@@ -6,6 +6,7 @@ import { AdminAvatar, AdminBanner, recordAuditLog } from '../AdminHelpers';
 
 export function ModsTab({ profile, onToast }) {
   const [mods, setMods] = useState([]);
+  const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [draft, setDraft] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -182,15 +183,36 @@ export function ModsTab({ profile, onToast }) {
 
   if (loading) return <section className="adm-c">جاري تحميل المرشحين...</section>;
 
+  const q = query.trim().toLowerCase();
+  const filteredMods = !q
+    ? mods
+    : mods.filter((m) => {
+        const catsText = (m.categories || []).map((c) => CATEGORIES[c]?.[0] || '').join(' ');
+        return (
+          String(m.name || '').toLowerCase().includes(q) ||
+          String(m.kick || '').toLowerCase().includes(q) ||
+          String(m.x_handle || '').toLowerCase().includes(q) ||
+          String(m.discord || '').toLowerCase().includes(q) ||
+          catsText.toLowerCase().includes(q)
+        );
+      });
+
   return (
     <div>
-      <button type="button" className="gold" onClick={openNew}>
-        ➕ مرشح جديد
-      </button>
-      <p>&nbsp;</p>
+      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', marginBottom: 14 }}>
+        <button type="button" className="gold" onClick={openNew}>
+          ➕ مرشح جديد ({mods.length})
+        </button>
+        <input
+          style={{ flex: '1 1 240px', marginTop: 0 }}
+          placeholder="🔎 ابحث باسم المود، يوزر Kick، X، دسكورد، أو الفئة..."
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+      </div>
 
       <div className="adm-g">
-        {mods.map((m) => (
+        {filteredMods.map((m) => (
           <article
             key={m.id}
             className="adm-mc"
@@ -225,6 +247,9 @@ export function ModsTab({ profile, onToast }) {
             </div>
           </article>
         ))}
+        {!filteredMods.length ? (
+          <section className="adm-c">لا يوجد مرشحين مطابقين للبحث «{query}»</section>
+        ) : null}
       </div>
 
       {draft ? (

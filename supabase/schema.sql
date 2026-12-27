@@ -1553,10 +1553,11 @@ begin
       raise exception 'mod_not_found';
     end if;
 
-    -- Owner MUST verify using their CURRENT official Kick account on record!
+    -- Owner MUST verify using their CURRENT official Kick account on record (cannot be changed in change/edit)!
     v_target_id := v_mod.id;
     v_target_name := v_mod.name;
-    v_verify_kick := trim(regexp_replace(coalesce(nullif(v_mod.kick, ''), v_kick), '^@', ''));
+    v_kick := '';
+    v_verify_kick := trim(regexp_replace(coalesce(v_mod.kick, ''), '^@', ''));
     if length(v_verify_kick) < 2 then
       raise exception 'kick_required';
     end if;
@@ -1788,7 +1789,7 @@ begin
       raise exception 'mod_not_found';
     end if;
 
-    v_next_kick := coalesce(nullif(trim(v_req.kick), ''), v_mod.kick);
+    v_next_kick := v_mod.kick;
     v_next_x := coalesce(nullif(trim(v_req.x_handle), ''), v_mod.x_handle);
     v_next_dc := coalesce(nullif(trim(v_req.discord), ''), v_mod.discord);
     v_next_cats := case

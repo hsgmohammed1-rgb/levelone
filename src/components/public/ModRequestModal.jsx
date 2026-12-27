@@ -88,7 +88,8 @@ export function ModRequestModal({ mods, onApplied, onViewMod, onClose }) {
 
   const selectedMod = mods.find((m) => m.name === who);
   const effectiveXHandle = cleanHandle(xHandle) || cleanHandle(selectedMod?.x_handle);
-  const effectiveKickHandle = cleanHandle(kick) || cleanHandle(selectedMod?.kick);
+  const effectiveKickHandle =
+    reqType === 'add' ? cleanHandle(kick) : cleanHandle(selectedMod?.kick);
   const previewColor = safeHex(designColor);
 
   // Automatically derive card theme color from logo/avatar whenever 'auto' mode is active
@@ -490,10 +491,10 @@ export function ModRequestModal({ mods, onApplied, onViewMod, onClose }) {
       } else {
         if (!who) return 'اختر اسمك من القائمة';
         if (reqType === 'edit') {
-          if (!(ck || cx || cd || src || customImgFile || customBannerFile || colorChanged)) {
+          if (!(cx || cd || src || customImgFile || customBannerFile || colorChanged)) {
             return 'ما غيرت شي';
           }
-          if (src === 'kick' && !effectiveKickHandle) return 'اكتب يوزرك في كيك';
+          if (src === 'kick' && !effectiveKickHandle) return 'لا يوجد يوزر كيك مسجل لهذا المود';
           if (src === 'x' && !effectiveXHandle && !customImgFile && !customBannerFile) {
             return 'اكتب يوزرك في X';
           }
@@ -566,7 +567,7 @@ export function ModRequestModal({ mods, onApplied, onViewMod, onClose }) {
         p_target_mod_id: targetModId || null,
         p_target_mod_name: who || '',
         p_name: reqType === 'add' ? name.trim().slice(0, 24) : '',
-        p_kick: cleanHandle(kick),
+        p_kick: reqType === 'add' ? cleanHandle(kick) : '',
         p_x_handle: cleanHandle(xHandle),
         p_discord: cleanHandle(discord),
         p_avatar_source: src || '',
@@ -584,7 +585,7 @@ export function ModRequestModal({ mods, onApplied, onViewMod, onClose }) {
           p_target_mod_id: targetModId || null,
           p_target_mod_name: who || '',
           p_name: reqType === 'add' ? name.trim().slice(0, 24) : '',
-          p_kick: cleanHandle(kick),
+          p_kick: reqType === 'add' ? cleanHandle(kick) : '',
           p_x_handle: cleanHandle(xHandle),
           p_discord: cleanHandle(discord),
           p_avatar_source: src || '',
@@ -606,7 +607,7 @@ export function ModRequestModal({ mods, onApplied, onViewMod, onClose }) {
       setVerifyReq({
         ...data,
         avatar_source: src || '',
-        kick: cleanHandle(kick),
+        kick: reqType === 'add' ? cleanHandle(kick) : cleanHandle(selectedMod?.kick),
       });
       setStep(4);
     } catch (e) {
@@ -939,6 +940,10 @@ export function ModRequestModal({ mods, onApplied, onViewMod, onClose }) {
                     setReqType(k);
                     setWho('');
                     setTargetModId(null);
+                    setName('');
+                    setKick('');
+                    setXHandle('');
+                    setDiscord('');
                     setSrc('');
                     setCats([]);
                     setExtractedImg('');
@@ -995,8 +1000,13 @@ export function ModRequestModal({ mods, onApplied, onViewMod, onClose }) {
               </div>
               {reqType === 'edit' ? (
                 <>
+                  {selectedMod?.kick ? (
+                    <p style={{ marginTop: 10, fontSize: 12.5, color: '#8dff8d', background: '#53fc1812', border: '1px solid #53fc1833', borderRadius: 12, padding: '6px 10px' }}>
+                      🔒 حساب Kick الموثّق للتأكيد: <b dir="ltr">@{cleanHandle(selectedMod.kick)}</b> (مقفل للحماية)
+                    </p>
+                  ) : null}
                   <p style={{ marginTop: 10 }}>عبّي بس اللي بدك تغيره أو تختار مصدر جديد للصورة والبانر</p>
-                  {renderInputs(['kick', 'x_handle', 'discord'])}
+                  {renderInputs(['x_handle', 'discord'])}
                   {renderSourceSelector()}
                   {renderColorSelector()}
                 </>
@@ -1049,7 +1059,7 @@ export function ModRequestModal({ mods, onApplied, onViewMod, onClose }) {
               <div className="sum">
                 {[
                   ['الاسم', who || name],
-                  ['كيك', cleanHandle(kick)],
+                  ['كيك (للتوثيق)', effectiveKickHandle],
                   ['تويتر X', cleanHandle(xHandle)],
                   ['دسكورد', cleanHandle(discord)],
                   ['الفئات', cats.map((i) => CATEGORIES[i]?.[0]).join(' + ')],
