@@ -38,7 +38,15 @@
       "destination": "https://kick.com/api/v2/$1"
     },
     {
-      "source": "/((?!m/|og/|kick-api/|assets/|.*\\..*).*)",
+      "source": "/m/:slug",
+      "destination": "/api/mod-share?slug=:slug"
+    },
+    {
+      "source": "/m/:slug/",
+      "destination": "/api/mod-share?slug=:slug"
+    },
+    {
+      "source": "/((?!api/|m/|og/|kick-api/|assets/|.*\\..*).*)",
       "destination": "/index.html"
     }
   ]

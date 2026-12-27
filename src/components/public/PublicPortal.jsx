@@ -759,7 +759,8 @@ export function PublicPortal() {
   };
 
   const closeModProfile = () => {
-    window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    const nextPath = window.location.pathname.startsWith('/m/') ? '/' : window.location.pathname;
+    window.history.replaceState(null, '', nextPath + window.location.search);
     setProfileSlug('');
   };
 
