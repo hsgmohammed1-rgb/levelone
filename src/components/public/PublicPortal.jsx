@@ -80,6 +80,7 @@ export function PublicPortal() {
   );
 
   const [mods, setMods] = useState([]);
+  const [modsLoaded, setModsLoaded] = useState(() => !isSupabaseConfigured);
   const [loadingMods, setLoadingMods] = useState(false);
   const [settings, setSettings] = useState({
     voting_open: true,
@@ -336,6 +337,7 @@ export function PublicPortal() {
       if (modsData) {
         setMods((prev) => (JSON.stringify(prev) === JSON.stringify(modsData) ? prev : modsData));
       }
+      setModsLoaded(true);
       if (settingsData) {
         setSettings((prev) => (JSON.stringify(prev) === JSON.stringify(settingsData) ? prev : settingsData));
       }
@@ -755,7 +757,13 @@ export function PublicPortal() {
   }, [isOver]);
 
   const openModProfile = (slug) => {
-    window.location.hash = `mod/${encodeURIComponent(slug)}`;
+    const clean = encodeURIComponent(String(slug || '').trim());
+    if (window.history?.pushState) {
+      window.history.pushState(null, '', `/m/${clean}`);
+      setProfileSlug(String(slug || '').trim());
+    } else {
+      window.location.hash = `mod/${clean}`;
+    }
   };
 
   const closeModProfile = () => {
@@ -915,7 +923,7 @@ export function PublicPortal() {
             <ModProfileModal
               slugKey={profileSlug}
               mods={mods}
-              loadingMods={loadingMods}
+              loadingMods={!modsLoaded || loadingMods}
               picks={picks}
               isVotingClosed={isVotingClosed}
               isOver={isOver}

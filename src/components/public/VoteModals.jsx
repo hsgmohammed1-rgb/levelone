@@ -53,7 +53,7 @@ function buildTweetText(mod, catIdx) {
     : '#' + (kickUser || mod.name).replace(/[^\p{L}\p{M}\p{N}_]+/gu, '_');
 
   const baseUrl = SITE_URL ? SITE_URL.replace(/\/?$/, '/') : window.location.origin + '/';
-  const modUrl = `${baseUrl}m/${encodeURIComponent(getModSlug(mod))}/`;
+  const modUrl = `${baseUrl}m/${encodeURIComponent(getModSlug(mod))}`;
 
   const base = `أعطيت صوتي لـ ${tag} لنيل جائزة «${award}» عن فئة «${cat}» في حفل توزيع جوائز صنّاع الترفيه ${EVENT_NAME}. صوّتوا الآن لـ ${tag}`;
   const countChars = (t, url) => [...t].length + (url ? Math.max(0, 23 - url.length) : 0);

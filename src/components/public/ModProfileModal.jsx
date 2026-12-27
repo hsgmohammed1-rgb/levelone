@@ -26,12 +26,13 @@ export function ModProfileModal({
   const [note, setNote] = useState('');
   const pfRef = useRef(null);
 
-  const normalizedKey = String(slugKey || '').trim().toLowerCase();
+  const normalizedKey = String(slugKey || '').trim().replace(/\/+$/, '').toLowerCase();
   const mod = mods.find(
     (x) =>
       !x.is_hidden &&
       (getModSlug(x).toLowerCase() === normalizedKey ||
-        String(x.name).replace(/\s+/g, '_').toLowerCase() === normalizedKey)
+        String(x.name).trim().replace(/\s+/g, '_').toLowerCase() === normalizedKey ||
+        String(x.name).trim().toLowerCase() === normalizedKey)
   );
 
   useEffect(() => {
@@ -71,7 +72,7 @@ export function ModProfileModal({
 
   const slug = getModSlug(mod);
   const baseUrl = SITE_URL ? SITE_URL.replace(/\/?$/, '/') : window.location.origin + '/';
-  const shareUrl = `${baseUrl}m/${encodeURIComponent(slug)}/`;
+  const shareUrl = `${baseUrl}m/${encodeURIComponent(slug)}`;
   const mine = CATEGORIES.map((_, i) => i).filter((i) => (mod.categories || []).includes(i));
 
   const winCats = isOver

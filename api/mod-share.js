@@ -11,6 +11,9 @@ const CATEGORIES = [
   ['مود السنة', 'التاج الأكبر'],
 ];
 
+let cachedIndexHtml = '';
+let cachedIndexOrigin = '';
+
 function escHtml(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({
     '&': '&amp;',
@@ -31,6 +34,26 @@ function normalizeSlug(m) {
     .trim();
   if (/^[\w.-]+$/.test(k)) return k.toLowerCase();
   return String(m.name || '').trim().replace(/\s+/g, '_').toLowerCase();
+}
+
+async function getSpaIndexHtml(origin) {
+  if (cachedIndexHtml && cachedIndexOrigin === origin) {
+    return cachedIndexHtml;
+  }
+  try {
+    const r = await fetch(`${origin}/index.html`, { signal: AbortSignal.timeout(3000) });
+    if (r.ok) {
+      const txt = await r.text();
+      if (txt.includes('id="root"')) {
+        cachedIndexHtml = txt;
+        cachedIndexOrigin = origin;
+        return txt;
+      }
+    }
+  } catch {
+    // fallback below
+  }
+  return '';
 }
 
 export default async function handler(req, res) {
@@ -79,14 +102,15 @@ export default async function handler(req, res) {
     ? (mod.categories || []).map((ci) => CATEGORIES[ci]?.[0]).filter(Boolean).join(' و')
     : 'جوائز المودات';
 
-  // Prefer pre-rendered /og/<slug>.jpg if present; otherwise use mod's real avatar/banner or /og.jpg
+  // Prefer pre-rendered 1200x630 JPEG card at /og/<slug>.jpg; otherwise mod avatar/banner or /og.jpg
   let ogImage = `${origin}/og.jpg`;
+  let ogImageType = 'image/jpeg';
   if (mod) {
     let hasStaticCard = false;
     try {
       const head = await fetch(`${origin}/og/${encodeURIComponent(finalSlug)}.jpg`, {
         method: 'HEAD',
-        signal: AbortSignal.timeout(1200),
+        signal: AbortSignal.timeout(1500),
       });
       hasStaticCard = head.ok;
     } catch {
@@ -95,10 +119,13 @@ export default async function handler(req, res) {
 
     if (hasStaticCard) {
       ogImage = `${origin}/og/${encodeURIComponent(finalSlug)}.jpg`;
-    } else if (/^https:\/\//i.test(mod.banner_url || '')) {
-      ogImage = mod.banner_url;
+      ogImageType = 'image/jpeg';
     } else if (/^https:\/\//i.test(mod.img_url || '')) {
       ogImage = mod.img_url;
+      ogImageType = /\.webp(\?|$)/i.test(ogImage) ? 'image/webp' : /\.png(\?|$)/i.test(ogImage) ? 'image/png' : 'image/jpeg';
+    } else if (/^https:\/\//i.test(mod.banner_url || '')) {
+      ogImage = mod.banner_url;
+      ogImageType = /\.webp(\?|$)/i.test(ogImage) ? 'image/webp' : /\.png(\?|$)/i.test(ogImage) ? 'image/png' : 'image/jpeg';
     }
   }
 
@@ -107,16 +134,9 @@ export default async function handler(req, res) {
     ? `مرشح لـ ${catsText || 'جوائز المودات'} — صوّت الآن في Level One`
     : 'عشر كؤوس، ومين يستاهلها؟ القرار بيدك — صوّت الآن لأفضل مود في Level One.';
   const canonicalUrl = mod ? `${origin}/m/${encodeURIComponent(finalSlug)}` : `${origin}/`;
-  const redirectTarget = finalSlug ? `/#mod/${encodeURIComponent(finalSlug)}` : '/';
 
-  res.setHeader('Content-Type', 'text/html; charset=utf-8');
-  res.setHeader('Cache-Control', 'public, s-maxage=60, stale-while-revalidate=300');
-  res.status(200).send(`<!doctype html>
-<html lang="ar" dir="rtl">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>${escHtml(modName)} | حفل جوائز المودات 2026</title>
+  const ogMetaBlock = `
+    <title>${escHtml(mod ? `${modName} | حفل جوائز المودات 2026` : title)}</title>
     <meta name="description" content="${escHtml(desc)}" />
     <link rel="icon" type="image/webp" href="${escHtml(origin + '/655678998.webp')}" />
     <link rel="shortcut icon" type="image/webp" href="${escHtml(origin + '/655678998.webp')}" />
@@ -126,13 +146,43 @@ export default async function handler(req, res) {
     <meta property="og:title" content="${escHtml(title)}" />
     <meta property="og:description" content="${escHtml(desc)}" />
     <meta property="og:image" content="${escHtml(ogImage)}" />
+    <meta property="og:image:secure_url" content="${escHtml(ogImage)}" />
+    <meta property="og:image:type" content="${escHtml(ogImageType)}" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="${escHtml(modName)}" />
     <meta property="og:url" content="${escHtml(canonicalUrl)}" />
+    <link rel="image_src" href="${escHtml(ogImage)}" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="${escHtml(title)}" />
     <meta name="twitter:description" content="${escHtml(desc)}" />
     <meta name="twitter:image" content="${escHtml(ogImage)}" />
+    <meta name="twitter:image:alt" content="${escHtml(modName)}" />`.trim();
+
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, s-maxage=60, stale-while-revalidate=300');
+
+  // Serve the real React SPA HTML directly at /m/<slug> with mod OG tags injected (keeps clean URL & prevents redirect flash!)
+  const spaHtml = await getSpaIndexHtml(origin);
+  if (spaHtml) {
+    const cleaned = spaHtml
+      .replace(/<title>[\s\S]*?<\/title>/i, '')
+      .replace(/<meta[^>]+name=["']description["'][^>]*>/gi, '')
+      .replace(/<meta[^>]+(?:property|name)=["'](?:og:|twitter:)[^"']+["'][^>]*>/gi, '')
+      .replace(/<link[^>]+rel=["'](?:icon|shortcut icon|apple-touch-icon|image_src)["'][^>]*>/gi, '')
+      .replace(/<head([^>]*)>/i, `<head$1>\n    ${ogMetaBlock}`);
+    res.status(200).send(cleaned);
+    return;
+  }
+
+  // Fallback HTML if SPA shell fetch fails
+  const redirectTarget = finalSlug ? `/#mod/${encodeURIComponent(finalSlug)}` : '/';
+  res.status(200).send(`<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    ${ogMetaBlock}
     <script>location.replace(${JSON.stringify(redirectTarget).replace(/</g, '\\u003c')});</script>
   </head>
   <body style="background:#0d0503;color:#ffe9a8;font-family:Cairo,sans-serif;text-align:center;padding:40px">
