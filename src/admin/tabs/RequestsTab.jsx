@@ -1,0 +1,359 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { CATEGORIES, cleanHandle, getModSlug, isValidPicUrl } from '../../lib/constants';
+import { extractFromKick } from '../../lib/mediaExtractor';
+import { supabase } from '../../lib/supabase';
+import { recordAuditLog } from '../AdminHelpers';
+
+export function RequestsTab({ profile, onToast }) {
+  const [requests, setRequests] = useState([]);
+  const [tab, setTab] = useState('pending'); // 'pending' | 'auto_applied' | 'history'
+  const [loading, setLoading] = useState(true);
+  const [busyId, setBusyId] = useState(null);
+
+  const loadRequests = useCallback(async () => {
+    const { data } = await supabase
+      .from('mod_requests')
+      .select('*')
+      .order('created_at', { ascending: false });
+    if (data) setRequests(data);
+    setLoading(false);
+  }, []);
+
+  useEffect(() => {
+    loadRequests();
+  }, [loadRequests]);
+
+  const counts = useMemo(() => {
+    const pending = requests.filter((r) => r.status === 'pending').length;
+    const autoApplied = requests.filter((r) => r.status === 'auto_applied').length;
+    const history = requests.filter((r) =>
+      ['rejected', 'approved', 'awaiting_verification'].includes(r.status)
+    ).length;
+    return { pending, autoApplied, history };
+  }, [requests]);
+
+  const visibleRequests = useMemo(() => {
+    if (tab === 'pending') return requests.filter((r) => r.status === 'pending');
+    if (tab === 'auto_applied') return requests.filter((r) => r.status === 'auto_applied');
+    return requests.filter((r) =>
+      ['rejected', 'approved', 'awaiting_verification'].includes(r.status)
+    );
+  }, [requests, tab]);
+
+  const approve = async (r) => {
+    setBusyId(r.id);
+    try {
+      const { data: allMods } = await supabase.from('mods').select('*');
+      const existing =
+        r.request_type === 'add'
+          ? null
+          : (allMods || []).find(
+              (m) => m.id === r.target_mod_id || m.name === r.target_mod_name
+            );
+
+      if (r.request_type !== 'add' && !existing) {
+        throw new Error('المود غير موجود');
+      }
+
+      const modName = r.request_type === 'add' ? String(r.name || '').trim().slice(0, 24) : existing.name;
+      if (!modName) throw new Error('اسم المود فارغ');
+
+      const nextKick = cleanHandle(r.kick) || existing?.kick || '';
+      const nextX = cleanHandle(r.x_handle) || existing?.x_handle || '';
+      const nextDiscord = cleanHandle(r.discord) || existing?.discord || '';
+      const nextCats =
+        Array.isArray(r.categories) && r.categories.length
+          ? r.categories
+          : existing?.categories || [];
+
+      let nextImg = existing?.img_url || '';
+      let nextBanner = existing?.banner_url || '';
+      let nextSource = existing?.avatar_source || 'kick';
+
+      if (r.avatar_source === 'x') {
+        nextSource = 'x';
+        if (r.extracted_img_url) nextImg = r.extracted_img_url;
+        if (r.extracted_banner_url) nextBanner = r.extracted_banner_url;
+      } else if (r.avatar_source === 'kick') {
+        nextSource = 'kick';
+        if (r.extracted_img_url) nextImg = r.extracted_img_url;
+        if (r.extracted_banner_url) nextBanner = r.extracted_banner_url;
+        if (nextKick) {
+          try {
+            const kickMedia = await extractFromKick(nextKick);
+            if (kickMedia.img) nextImg = kickMedia.img;
+            if (kickMedia.banner) nextBanner = kickMedia.banner;
+          } catch {
+            // keep pre-fetched or existing media if Kick fails temporarily
+          }
+        }
+      }
+
+      const modPayload = {
+        name: modName,
+        slug: existing?.slug || getModSlug({ kick: nextKick, name: modName }),
+        color: /^#[0-9a-f]{6}$/i.test(r.color || '') ? r.color : (existing?.color || '#53fc18'),
+        kick: nextKick,
+        x_handle: nextX,
+        discord: nextDiscord,
+        avatar_source: nextSource,
+        img_url: nextImg,
+        banner_url: nextBanner,
+        categories: nextCats,
+        is_hidden: existing?.is_hidden ?? false,
+        updated_at: new Date().toISOString(),
+      };
+
+      if (existing) {
+        const { error } = await supabase.from('mods').update(modPayload).eq('id', existing.id);
+        if (error) throw error;
+      } else {
+        const { error } = await supabase.from('mods').insert(modPayload);
+        if (error) throw error;
+      }
+
+      await supabase
+        .from('mod_requests')
+        .update({ status: 'approved', reviewed_by: profile.user_id, updated_at: new Date().toISOString() })
+        .eq('id', r.id);
+
+      await recordAuditLog(profile, 'قبول طلب مود', {
+        type: r.request_type,
+        mod: modName,
+        kick_sender: r.verified_chat_sender,
+      });
+      await loadRequests();
+      onToast('تم قبول الطلب وإضافة المود ✓');
+    } catch (err) {
+      onToast(err?.message || 'ما قدرنا نقبل الطلب');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const reject = async (r) => {
+    if (!window.confirm('رفض الطلب؟')) return;
+    setBusyId(r.id);
+    await supabase
+      .from('mod_requests')
+      .update({
+        status: 'rejected',
+        reject_reason: 'مرفوض من الإدارة',
+        reviewed_by: profile.user_id,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', r.id);
+    await recordAuditLog(profile, 'رفض طلب مود', { mod: r.target_mod_name || r.name });
+    await loadRequests();
+    setBusyId(null);
+    onToast('تم رفض الطلب');
+  };
+
+  const markReviewed = async (r) => {
+    setBusyId(r.id);
+    await supabase
+      .from('mod_requests')
+      .update({
+        status: 'approved',
+        reviewed_by: profile.user_id,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', r.id);
+    await recordAuditLog(profile, 'مراجعة تعديل فوري', { mod: r.target_mod_name || r.name });
+    await loadRequests();
+    setBusyId(null);
+    onToast('تم تسجيل المراجعة ✓');
+  };
+
+  const removeRequestRow = async (r) => {
+    if (!window.confirm('حذف هذا السجل؟')) return;
+    setBusyId(r.id);
+    await supabase.from('mod_requests').delete().eq('id', r.id);
+    await loadRequests();
+    setBusyId(null);
+    onToast('تم حذف السجل');
+  };
+
+  if (loading) return <section className="adm-c">جاري تحميل الطلبات...</section>;
+
+  const typeLabel = { add: '➕ انضمام', change: '🔁 تغيير فئات', edit: '✏️ تعديل بيانات' };
+  const statusLabel = {
+    awaiting_verification: '⏳ بانتظار التوثيق في الكيك',
+    pending: '📥 موثّق — بانتظار الموافقة',
+    auto_applied: '⚡ طُبّق تلقائياً بعد التوثيق',
+    approved: '✅ مكتمل / تمت مراجعته',
+    rejected: '⛔ مرفوض',
+  };
+
+  return (
+    <div>
+      <div className="adm-chips">
+        <button type="button" className={`ch ${tab === 'pending' ? 'on' : ''}`} onClick={() => setTab('pending')}>
+          ⏳ طلبات الإضافة ({counts.pending})
+        </button>
+        <button
+          type="button"
+          className={`ch ${tab === 'auto_applied' ? 'on' : ''}`}
+          onClick={() => setTab('auto_applied')}
+        >
+          ⚡ تعديلات فورية للمراجعة ({counts.autoApplied})
+        </button>
+        <button type="button" className={`ch ${tab === 'history' ? 'on' : ''}`} onClick={() => setTab('history')}>
+          📜 السجل والمرفوضة ({counts.history})
+        </button>
+        <button type="button" className="ch" onClick={loadRequests}>
+          🔄 تحديث
+        </button>
+      </div>
+
+      {!visibleRequests.length ? (
+        <section className="adm-c">
+          <h2>
+            {tab === 'pending'
+              ? 'ما في طلبات إضافة معلقة 🎉'
+              : tab === 'auto_applied'
+                ? 'ما في تعديلات فورية جديدة للمراجعة'
+                : 'السجل فارغ'}
+          </h2>
+        </section>
+      ) : (
+        <div className="adm-g">
+          {visibleRequests.map((r) => (
+            <section className="adm-c" key={r.id}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 6 }}>
+                <span className={`adm-badge ${r.status === 'rejected' ? 'blocked' : r.status === 'auto_applied' || r.status === 'approved' ? 'active' : 'suspended'}`}>
+                  {statusLabel[r.status] || r.status}
+                </span>
+                <small style={{ color: '#9c92b8' }}>{new Date(r.created_at).toLocaleString('ar-EG')}</small>
+              </div>
+
+              <h2>
+                {typeLabel[r.request_type] || r.request_type} — {r.target_mod_name || r.name}
+              </h2>
+
+              {r.verify_code ? (
+                <p style={{ fontSize: 12, color: '#8dff8d', marginBottom: 6 }}>
+                  🔐 التوثيق: المطلوب <b dir="ltr">@{r.verify_kick_username || r.kick}</b>
+                  {r.verified_chat_sender ? (
+                    <>
+                      {' '}
+                      · أرسلها <b dir="ltr">@{r.verified_chat_sender}</b>
+                    </>
+                  ) : null}
+                  {' '}· الرمز <code dir="ltr">{r.verify_code}</code>
+                </p>
+              ) : null}
+
+              {r.reject_reason ? (
+                <div className="adm-user-reason">{r.reject_reason}</div>
+              ) : null}
+
+              <p dir="ltr" style={{ fontSize: 13, color: '#c6bedb' }}>
+                {[r.kick ? `kick: ${r.kick}` : '', r.x_handle ? `x: ${r.x_handle}` : '', r.discord ? `dc: ${r.discord}` : '']
+                  .filter(Boolean)
+                  .join(' · ')}
+              </p>
+
+              {(r.categories || []).length ? (
+                <p style={{ marginTop: 6, fontSize: 13 }}>
+                  الفئات: <b>{r.categories.map((i) => CATEGORIES[i]?.[0]).filter(Boolean).join(' + ')}</b>
+                </p>
+              ) : null}
+
+              {r.avatar_source || r.color ? (
+                <p style={{ marginTop: 6, fontSize: 12, color: '#ffc857', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  {r.avatar_source ? (
+                    <span>المصدر: {r.avatar_source === 'x' ? 'X (مرفوعة بالتخزين)' : 'Kick API'}</span>
+                  ) : null}
+                  {/^#[0-9a-f]{6}$/i.test(r.color || '') ? (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                      · لون التصميم:
+                      <i
+                        style={{
+                          display: 'inline-block',
+                          width: 14,
+                          height: 14,
+                          borderRadius: '50%',
+                          background: r.color,
+                          border: '1px solid #fff',
+                        }}
+                      />
+                      <code dir="ltr">{r.color}</code>
+                    </span>
+                  ) : null}
+                </p>
+              ) : null}
+
+              {isValidPicUrl(r.extracted_img_url) || isValidPicUrl(r.extracted_banner_url) ? (
+                <div style={{ marginTop: 8, borderRadius: 12, overflow: 'hidden', border: '1px solid #ffffff22' }}>
+                  {isValidPicUrl(r.extracted_banner_url) ? (
+                    <img
+                      src={r.extracted_banner_url}
+                      alt=""
+                      style={{ width: '100%', height: 68, objectFit: 'cover', display: 'block' }}
+                    />
+                  ) : null}
+                  {isValidPicUrl(r.extracted_img_url) ? (
+                    <img
+                      src={r.extracted_img_url}
+                      alt=""
+                      style={{
+                        width: 48,
+                        height: 48,
+                        borderRadius: '50%',
+                        objectFit: 'cover',
+                        margin: 8,
+                        border: '2px solid #ffc857',
+                      }}
+                    />
+                  ) : null}
+                </div>
+              ) : null}
+
+              <div className="adm-row" style={{ justifyContent: 'flex-start' }}>
+                {r.status === 'pending' ? (
+                  <>
+                    <button
+                      type="button"
+                      className="gold"
+                      disabled={busyId === r.id}
+                      onClick={() => approve(r)}
+                    >
+                      ✅ قبول وإظهار بالموقع
+                    </button>
+                    <button
+                      type="button"
+                      className="red"
+                      disabled={busyId === r.id}
+                      onClick={() => reject(r)}
+                    >
+                      ❌ رفض
+                    </button>
+                  </>
+                ) : r.status === 'auto_applied' ? (
+                  <button
+                    type="button"
+                    className="gold"
+                    disabled={busyId === r.id}
+                    onClick={() => markReviewed(r)}
+                  >
+                    ✓ تمت المراجعة
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="red"
+                    disabled={busyId === r.id}
+                    onClick={() => removeRequestRow(r)}
+                  >
+                    🗑️ حذف السجل
+                  </button>
+                )}
+              </div>
+            </section>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

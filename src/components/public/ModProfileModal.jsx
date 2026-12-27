@@ -1,0 +1,268 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  BRAND_ICONS,
+  CATEGORIES,
+  getModSlug,
+  safeHex,
+  SITE_URL,
+  socialLink,
+} from '../../lib/constants';
+import { AppIcon } from '../AppIcon';
+import { FlatTrophy } from '../Trophy3D';
+import { ModAvatar, ModBanner } from './Avatar';
+
+export function ModProfileModal({
+  slugKey,
+  mods,
+  loadingMods,
+  picks,
+  isVotingClosed,
+  isOver,
+  publicWinners,
+  onVote,
+  onClose,
+  onNavigateMod,
+}) {
+  const [note, setNote] = useState('');
+  const pfRef = useRef(null);
+
+  const normalizedKey = String(slugKey || '').trim().toLowerCase();
+  const mod = mods.find(
+    (x) =>
+      !x.is_hidden &&
+      (getModSlug(x).toLowerCase() === normalizedKey ||
+        String(x.name).replace(/\s+/g, '_').toLowerCase() === normalizedKey)
+  );
+
+  useEffect(() => {
+    document.documentElement.style.overflow = 'hidden';
+    document.body.style.overflow = 'hidden';
+    if (pfRef.current) pfRef.current.scrollTop = 0;
+    if (mod) document.title = `${mod.name} | Level One`;
+    return () => {
+      document.documentElement.style.overflow = '';
+      document.body.style.overflow = '';
+      document.title = 'حفل جوائز مودات لفل ون 2026';
+    };
+  }, [mod]);
+
+  if (!mod && loadingMods) {
+    return (
+      <div id="pf" style={{ '--m': '#ff6a13' }}>
+        <div className="nf">
+          <h2>جاري فتح صفحة المود...</h2>
+        </div>
+      </div>
+    );
+  }
+
+  if (!mod) {
+    return (
+      <div id="pf" style={{ '--m': '#ff6a13' }}>
+        <div className="nf">
+          <h2>ما لقينا هالمود</h2>
+          <button type="button" onClick={onClose}>
+            رجوع للتصويت
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const slug = getModSlug(mod);
+  const baseUrl = SITE_URL ? SITE_URL.replace(/\/?$/, '/') : window.location.origin + '/';
+  const shareUrl = `${baseUrl}m/${encodeURIComponent(slug)}/`;
+  const mine = CATEGORIES.map((_, i) => i).filter((i) => (mod.categories || []).includes(i));
+
+  const winCats = isOver
+    ? publicWinners.filter((w) => w.mod_id === mod.id || w.mod_name === mod.name).map((w) => w.category_id)
+    : [];
+  const totalWonPts = isOver
+    ? publicWinners
+        .filter((w) => w.mod_id === mod.id || w.mod_name === mod.name)
+        .reduce((acc, w) => acc + Number(w.total_points || 0), 0)
+    : 0;
+
+  const tweetShareUrl =
+    'https://twitter.com/intent/tweet?text=' +
+    encodeURIComponent(`صوّتوا لـ ${mod.name} في حفل جوائز مودات Level One 🏆`) +
+    '&url=' +
+    encodeURIComponent(shareUrl);
+
+  const copyText = async (text) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setNote('انتسخ ✓');
+    } catch {
+      setNote('انسخ يدوياً: ' + text);
+    }
+  };
+
+  return (
+    <div id="pf" ref={pfRef} style={{ '--m': safeHex(mod.color) }}>
+      <div className="pf-w en">
+        <button className="pf-back" type="button" onClick={onClose}>
+          → رجوع
+        </button>
+
+        <ModBanner mod={mod} className="pf-cover" />
+
+        <div className="pf-card">
+          <div className="pf-ring">
+            <ModAvatar mod={mod} />
+          </div>
+          <h1>{mod.name}</h1>
+          <p className="pf-role">
+            مود Level One{mod.kick && !/^http/.test(mod.kick) ? ` · @${mod.kick}` : ''}
+          </p>
+
+          <div className="so">
+            {['kick', 'x', 'discord'].map((net) => {
+              const val = net === 'x' ? mod.x_handle : mod[net];
+              if (!val) return null;
+              const svg = (
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d={BRAND_ICONS[net]} />
+                </svg>
+              );
+              if (net === 'discord' && !/^http/.test(val)) {
+                return (
+                  <button
+                    key={net}
+                    type="button"
+                    className={net}
+                    aria-label="Discord"
+                    onClick={() => copyText(val)}
+                  >
+                    {svg}
+                  </button>
+                );
+              }
+              return (
+                <a
+                  key={net}
+                  className={net}
+                  href={socialLink(net, val)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={net}
+                >
+                  {svg}
+                </a>
+              );
+            })}
+          </div>
+
+          <div className="pf-act">
+            <button type="button" onClick={() => copyText(shareUrl)}>
+              <AppIcon name="link" />
+              انسخ الرابط
+            </button>
+            <a href={tweetShareUrl} target="_blank" rel="noopener noreferrer">
+              <svg viewBox="0 0 24 24">
+                <path d={BRAND_ICONS.x} />
+              </svg>
+              انشر
+            </a>
+          </div>
+          <p className="pf-note" role="status">
+            {note}
+          </p>
+        </div>
+
+        <h2>
+          {mine.length === 1
+            ? 'مرشح لجائزة'
+            : mine.length === 2
+              ? 'مرشح لجائزتين'
+              : `مرشح لـ ${mine.length} جوائز`}
+        </h2>
+
+        <div className="pf-aw">
+          {mine.length ? (
+            mine.map((catIdx, idx) => {
+              const isSelected = picks[catIdx] === mod.name;
+              const isUsed = Boolean(picks[catIdx]) && !isSelected;
+              const isWon = winCats.includes(catIdx);
+              return (
+                <div
+                  key={catIdx}
+                  className={`pf-a ${isWon ? 'won' : ''} ${isSelected ? 'picked' : ''}`}
+                  style={{ animationDelay: `${idx * 0.12}s` }}
+                >
+                  {isWon ? <em>👑 فاز</em> : isSelected ? <em className="pf-voted-badge">✓ اختيارك</em> : null}
+                  <FlatTrophy catIdx={catIdx} withLogo={catIdx === 0} />
+                  <h4>{CATEGORIES[catIdx][0]}</h4>
+                  <small>{CATEGORIES[catIdx][1]}</small>
+                  {!isVotingClosed ? (
+                    <button
+                      type="button"
+                      className={isSelected ? 'on' : isUsed ? 'used' : ''}
+                      onClick={(e) => {
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        onVote(catIdx, mod, rect);
+                      }}
+                    >
+                      {isSelected ? (
+                        '✓ انشر تصويتك على X'
+                      ) : isUsed ? (
+                        <>
+                          <AppIcon name="lock" />
+                          صوّتت لغيره
+                        </>
+                      ) : (
+                        'صوّت له'
+                      )}
+                    </button>
+                  ) : isSelected ? (
+                    <button
+                      type="button"
+                      className="on"
+                      onClick={(e) => {
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        onVote(catIdx, mod, rect);
+                      }}
+                    >
+                      ✓ انشر تصويتك على X
+                    </button>
+                  ) : null}
+                </div>
+              );
+            })
+          ) : (
+            <p>لسا ما انحددت فئاته</p>
+          )}
+        </div>
+
+        {isOver && totalWonPts > 0 ? (
+          <p className="pf-pts">
+            مجموع نقاط الفوز: <b>{totalWonPts}</b>
+          </p>
+        ) : null}
+
+        <h3>باقي المودات</h3>
+        <div className="pf-others">
+          {mods
+            .filter((x) => x.id !== mod.id && !x.is_hidden)
+            .map((other) => {
+              const os = getModSlug(other);
+              return (
+                <a
+                  key={other.id}
+                  href={`#mod/${encodeURIComponent(os)}`}
+                  style={{ '--m': safeHex(other.color) }}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onNavigateMod(os);
+                  }}
+                >
+                  <ModAvatar mod={other} />
+                  <span>{other.name}</span>
+                </a>
+              );
+            })}
+        </div>
+      </div>
+    </div>
+  );
+}
