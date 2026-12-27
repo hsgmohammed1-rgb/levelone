@@ -64,6 +64,11 @@ export function PublicPortal() {
   const [entered, setEntered] = useState(
     () => initialStored.voterName.trim().length >= 2 && initialStored.voterToken.length >= 24
   );
+  const [resolvingGate, setResolvingGate] = useState(
+    () =>
+      isSupabaseConfigured &&
+      !(initialStored.voterName.trim().length >= 2 && initialStored.voterToken.length >= 24)
+  );
   const [wipeTick, setWipeTick] = useState(0);
 
   // Full-screen lock when account/IP is blocked or suspended
@@ -119,29 +124,54 @@ export function PublicPortal() {
 
   // Restore persistent locked account from IndexedDB even if user cleared localStorage
   useEffect(() => {
-    if (entered && voterToken.length >= 24) return;
+    if (entered && voterToken.length >= 24) {
+      setResolvingGate(false);
+      return;
+    }
     restoreStoredVoterAuth().then((restored) => {
       if (restored?.voterToken?.length >= 24 && restored?.voterName?.trim().length >= 2) {
         setVoterToken(restored.voterToken);
         setSessionSecret(restored.sessionSecret || '');
         setVoterName(restored.voterName.trim());
         setEntered(true);
+        setResolvingGate(false);
       }
     });
   }, [entered, voterToken]);
 
   const verifyGateAndSession = useCallback(async () => {
-    if (!isSupabaseConfigured) return { ok: true };
+    if (!isSupabaseConfigured) {
+      setResolvingGate(false);
+      return { ok: true };
+    }
     const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
 
     if (!entered || voterToken.length < 24) {
       const { data: gateData, error: gateErr } = await supabase.rpc('check_access_gate');
+      setResolvingGate(false);
       if (!gateErr && gateData && gateData.allowed === false) {
         setAccessBlock({ type: gateData.error || 'ip_banned', reason: gateData.reason || '' });
         return { ok: false };
       }
       if (!gateErr && gateData?.allowed) {
         setAccessBlock(null);
+        // Auto-restore existing account on this network/IP across any browser without asking for name again!
+        if (gateData.has_existing_account && gateData.voter_token && gateData.voter_name) {
+          const syncedToken = gateData.voter_token;
+          const syncedSecret = gateData.session_secret || '';
+          const syncedName = gateData.voter_name;
+          setVoterToken(syncedToken);
+          setSessionSecret(syncedSecret);
+          setVoterName(syncedName);
+          saveStoredVoterAuth({
+            voterToken: syncedToken,
+            sessionSecret: syncedSecret,
+            voterName: syncedName,
+            username: gateData.username || syncedName.toLowerCase(),
+          });
+          setEntered(true);
+          return { ok: true, token: syncedToken, secret: syncedSecret };
+        }
       }
       return { ok: false };
     }
@@ -154,7 +184,7 @@ export function PublicPortal() {
 
     if (verErr) {
       // Fallback only if new SQL hasn't been deployed yet (PGRST202)
-      if (verErr.code === 'PGRST202') return { ok: true, secret: sessionSecret };
+      if (verErr.code === 'PGRST202') return { ok: true, token: voterToken, secret: sessionSecret };
       return { ok: false };
     }
 
@@ -184,7 +214,7 @@ export function PublicPortal() {
       });
     }
 
-    return { ok: true, secret: syncedSecret };
+    return { ok: true, token: voterToken, secret: syncedSecret };
   }, [entered, voterToken, sessionSecret, voterName, forceLogoutToGate]);
 
   const getSeenMsgSet = useCallback(() => {
@@ -314,26 +344,27 @@ export function PublicPortal() {
         return;
       }
 
+      const activeToken = sessionCheck.token || voterToken;
       const activeSecret = sessionCheck.secret || sessionSecret || '';
 
       const fetchPicks = async () => {
         const res = await supabase.rpc('get_my_picks', {
-          p_voter_token: voterToken,
+          p_voter_token: activeToken,
           p_session_secret: activeSecret,
         });
         if (res.error?.code === 'PGRST202') {
-          return supabase.rpc('get_my_picks', { p_voter_token: voterToken });
+          return supabase.rpc('get_my_picks', { p_voter_token: activeToken });
         }
         return res;
       };
 
       const fetchMsgs = async () => {
         const res = await supabase.rpc('get_my_messages', {
-          p_voter_token: voterToken,
+          p_voter_token: activeToken,
           p_session_secret: activeSecret,
         });
         if (res.error?.code === 'PGRST202') {
-          return supabase.rpc('get_my_messages', { p_voter_token: voterToken });
+          return supabase.rpc('get_my_messages', { p_voter_token: activeToken });
         }
         return res;
       };
@@ -777,12 +808,18 @@ export function PublicPortal() {
       <CurtainWipe triggerId={wipeTick} />
 
       {!hasValidIdentity ? (
-        <GateView
-          initialName={voterName}
-          redirectHint={Boolean(profileSlug)}
-          notice={gateNotice}
-          onEnter={handleEnter}
-        />
+        resolvingGate ? (
+          <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', color: '#ffd76a', fontFamily: 'Lalezar, Cairo, sans-serif', fontSize: 26 }}>
+            جاري التحقق من الحساب...
+          </div>
+        ) : (
+          <GateView
+            initialName={voterName}
+            redirectHint={Boolean(profileSlug)}
+            notice={gateNotice}
+            onEnter={handleEnter}
+          />
+        )
       ) : null}
 
       {hasValidIdentity ? (

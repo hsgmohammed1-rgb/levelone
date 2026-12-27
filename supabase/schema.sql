@@ -566,14 +566,17 @@ create policy "admin_insert_audit_log" on public.audit_logs
 -- Remove legacy passwordless register_voter if present
 drop function if exists public.register_voter(text, text);
 
--- 0a. Pre-login IP Gate Check
+-- 0a. Pre-login IP Gate + Single-Account-Per-Network Auto-Login Check
 create or replace function public.check_access_gate()
 returns jsonb
 language plpgsql
-stable
 security definer
-set search_path = public
+set search_path = public, extensions
 as $$
+declare
+  v_ip text := public.get_client_ip();
+  v_acc record;
+  v_secret text;
 begin
   if public.is_client_ip_banned() then
     return jsonb_build_object(
@@ -582,11 +585,56 @@ begin
       'reason', public.get_ip_ban_reason()
     );
   end if;
-  return jsonb_build_object('allowed', true);
+
+  if v_ip <> '' then
+    select vs.* into v_acc
+    from public.voter_sessions vs
+    where vs.last_ip = v_ip or v_ip = any(vs.known_ips)
+    order by
+      case vs.status when 'blocked' then 0 when 'suspended' then 1 else 2 end,
+      (select count(*) from public.votes v where v.voter_token = vs.voter_token) desc,
+      vs.created_at asc
+    limit 1;
+
+    if found then
+      if v_acc.status = 'blocked' then
+        return jsonb_build_object(
+          'allowed', false,
+          'error', 'account_blocked',
+          'reason', coalesce(v_acc.ban_reason, '')
+        );
+      end if;
+      if v_acc.status = 'suspended' then
+        return jsonb_build_object(
+          'allowed', false,
+          'error', 'account_suspended',
+          'reason', coalesce(v_acc.ban_reason, '')
+        );
+      end if;
+
+      v_secret := coalesce(nullif(trim(v_acc.session_secret), ''), encode(gen_random_bytes(32), 'hex'));
+      update public.voter_sessions
+      set session_secret = v_secret,
+          last_seen_at = now()
+      where voter_token = v_acc.voter_token;
+
+      return jsonb_build_object(
+        'allowed', true,
+        'has_existing_account', true,
+        'voter_token', v_acc.voter_token,
+        'session_secret', v_secret,
+        'voter_name', v_acc.voter_name,
+        'username', coalesce(v_acc.username_norm, lower(v_acc.voter_name)),
+        'status', v_acc.status
+      );
+    end if;
+  end if;
+
+  return jsonb_build_object('allowed', true, 'has_existing_account', false);
 end;
 $$;
 
--- 0a2. Name-only entry (with automatic same-IP cross-device account/vote sync & ban checks)
+-- 0a2. Name-only entry (STRICT: 1 account per network/IP + instant cross-browser sync & ban checks)
 create or replace function public.register_voter_by_name(
   p_voter_token text,
   p_voter_name text,
@@ -620,13 +668,15 @@ begin
   -- 1. Check if this device token already exists
   select * into v_acc from public.voter_sessions where voter_token = v_clean_token;
 
-  -- 2. Or if user enters with same name on their 2nd device sharing the same IP, sync to same account!
+  -- 2. Enforce strictly ONE account per IP/network across ANY browser (Chrome, Edge, Safari, Incognito, etc.)
   if not found and v_ip <> '' then
-    select * into v_acc
-    from public.voter_sessions
-    where lower(voter_name) = v_norm
-      and (last_ip = v_ip or v_ip = any(known_ips))
-    order by created_at asc
+    select vs.* into v_acc
+    from public.voter_sessions vs
+    where vs.last_ip = v_ip or v_ip = any(vs.known_ips)
+    order by
+      case vs.status when 'blocked' then 0 when 'suspended' then 1 else 2 end,
+      (select count(*) from public.votes v where v.voter_token = vs.voter_token) desc,
+      vs.created_at asc
     limit 1;
   end if;
 
@@ -716,6 +766,12 @@ begin
 
   if exists (select 1 from public.voter_sessions where username_norm = v_norm) then
     raise exception 'username_taken';
+  end if;
+
+  if v_ip <> '' and exists (
+    select 1 from public.voter_sessions vs where vs.last_ip = v_ip or v_ip = any(vs.known_ips)
+  ) then
+    raise exception 'one_account_only';
   end if;
 
   v_token := encode(gen_random_bytes(24), 'hex');
