@@ -923,18 +923,7 @@ begin
     return jsonb_build_object('ok', false, 'error', 'account_suspended', 'reason', coalesce(v_acc.ban_reason, ''));
   end if;
 
-  if v_acc.password_hash is not null then
-    if length(coalesce(v_acc.session_secret, '')) < 16 or v_acc.session_secret <> v_clean_secret then
-      return jsonb_build_object('ok', false, 'error', 'session_revoked', 'voter_name', v_acc.voter_name);
-    end if;
-    v_secret := v_acc.session_secret;
-  else
-    -- Legacy passwordless token still valid on original device until user sets a password
-    if coalesce(v_acc.session_secret, '') <> '' and v_clean_secret <> '' and v_acc.session_secret <> v_clean_secret then
-      return jsonb_build_object('ok', false, 'error', 'session_revoked', 'voter_name', v_acc.voter_name);
-    end if;
-    v_secret := coalesce(nullif(trim(v_acc.session_secret), ''), encode(gen_random_bytes(32), 'hex'));
-  end if;
+  v_secret := coalesce(nullif(trim(v_acc.session_secret), ''), encode(gen_random_bytes(32), 'hex'));
 
   v_ip := public.get_client_ip();
   v_ua := left(trim(coalesce(p_user_agent, '')), 240);
