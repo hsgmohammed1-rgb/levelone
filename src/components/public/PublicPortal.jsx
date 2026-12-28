@@ -618,6 +618,7 @@ export function PublicPortal() {
   const goCategory = (next) => {
     const normalized = (next + CATEGORIES.length) % CATEGORIES.length;
     setCatIdx(normalized);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
     setTimeout(() => {
       const el = document.querySelector('#cat .t3');
       if (el) {
@@ -628,7 +629,7 @@ export function PublicPortal() {
           '#fff',
         ]);
       }
-    }, 400);
+    }, 450);
   };
 
   const handleVote = (cIdx, mod, rect) => {
