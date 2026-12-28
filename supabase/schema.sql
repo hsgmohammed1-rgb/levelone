@@ -2019,7 +2019,159 @@ begin
 end;
 $$;
 
--- N4. Staff Auth Confirmation & Clean Deletion Helpers (requires 'acc')
+-- N4. Direct Staff Creation, Confirmation & Deletion Helpers (requires 'acc')
+create extension if not exists pgcrypto with schema extensions;
+
+create or replace function public.create_staff_user_by_admin(
+  p_email text,
+  p_password text,
+  p_display_name text,
+  p_role_label text default 'مشرف',
+  p_is_super_admin boolean default false,
+  p_allowed_sections text[] default '{}'
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, auth, extensions
+as $$
+declare
+  v_email text := lower(trim(coalesce(p_email, '')));
+  v_name text := left(trim(coalesce(p_display_name, '')), 40);
+  v_role text := coalesce(nullif(left(trim(coalesce(p_role_label, '')), 40), ''), 'مشرف');
+  v_caller_super boolean := public.is_super_admin(auth.uid());
+  v_make_super boolean := coalesce(p_is_super_admin, false) and v_caller_super;
+  v_allowed text[] := array['home','res','mods','ord','req','sup','vot','str','win','msg','usr','acc','log','ctl'];
+  v_sections text[];
+  v_user_id uuid := gen_random_uuid();
+begin
+  if not public.has_admin_section(auth.uid(), 'acc') then
+    raise exception 'forbidden';
+  end if;
+
+  if v_email = '' or v_email !~ '^\S+@\S+\.\S+$' then
+    raise exception 'invalid_email';
+  end if;
+  if coalesce(char_length(p_password), 0) < 8 then
+    raise exception 'weak_password';
+  end if;
+  if v_name = '' then
+    raise exception 'invalid_name';
+  end if;
+
+  if v_make_super then
+    v_sections := v_allowed;
+  else
+    select coalesce(array_agg(s), '{}') into v_sections
+    from unnest(coalesce(p_allowed_sections, '{}')) as s
+    where s = any(v_allowed)
+      and (v_caller_super or (s <> 'acc' and s <> 'ctl'));
+    if coalesce(array_length(v_sections, 1), 0) = 0 then
+      raise exception 'no_sections_selected';
+    end if;
+  end if;
+
+  if exists (select 1 from public.admin_users where lower(email) = v_email) then
+    raise exception 'email_already_exists';
+  end if;
+
+  begin
+    if exists (select 1 from auth.users where lower(email) = v_email) then
+      raise exception 'email_already_exists';
+    end if;
+
+    insert into auth.users (
+      id,
+      instance_id,
+      aud,
+      role,
+      email,
+      encrypted_password,
+      email_confirmed_at,
+      confirmation_token,
+      recovery_token,
+      email_change_token_new,
+      email_change,
+      raw_app_meta_data,
+      raw_user_meta_data,
+      is_sso_user,
+      created_at,
+      updated_at
+    )
+    values (
+      v_user_id,
+      '00000000-0000-0000-0000-000000000000',
+      'authenticated',
+      'authenticated',
+      v_email,
+      extensions.crypt(p_password, extensions.gen_salt('bf')),
+      now(),
+      '',
+      '',
+      '',
+      '',
+      '{"provider":"email","providers":["email"]}'::jsonb,
+      jsonb_build_object('display_name', v_name),
+      false,
+      now(),
+      now()
+    );
+
+    insert into auth.identities (
+      id,
+      user_id,
+      provider_id,
+      identity_data,
+      provider,
+      last_sign_in_at,
+      created_at,
+      updated_at
+    )
+    values (
+      gen_random_uuid(),
+      v_user_id,
+      v_user_id::text,
+      jsonb_build_object(
+        'sub', v_user_id::text,
+        'email', v_email,
+        'email_verified', true,
+        'phone_verified', false
+      ),
+      'email',
+      now(),
+      now(),
+      now()
+    );
+  exception
+    when insufficient_privilege then
+      return jsonb_build_object('ok', false, 'reason', 'insufficient_privilege');
+    when unique_violation then
+      raise exception 'email_already_exists';
+  end;
+
+  insert into public.admin_users (
+    user_id,
+    email,
+    display_name,
+    role_label,
+    is_super_admin,
+    allowed_sections,
+    is_active
+  )
+  values (
+    v_user_id,
+    v_email,
+    v_name,
+    v_role,
+    v_make_super,
+    v_sections,
+    true
+  );
+
+  return jsonb_build_object('ok', true, 'user_id', v_user_id, 'confirmed', true);
+end;
+$$;
+
 create or replace function public.confirm_staff_user_by_admin(p_user_id uuid)
 returns jsonb
 language plpgsql
@@ -2467,6 +2619,9 @@ grant execute on function public.save_category_mod_order(int, int[]) to authenti
 
 revoke all on function public.save_global_mod_order(int[]) from public;
 grant execute on function public.save_global_mod_order(int[]) to authenticated;
+
+revoke all on function public.create_staff_user_by_admin(text, text, text, text, boolean, text[]) from public;
+grant execute on function public.create_staff_user_by_admin(text, text, text, text, boolean, text[]) to authenticated;
 
 revoke all on function public.confirm_staff_user_by_admin(uuid) from public;
 grant execute on function public.confirm_staff_user_by_admin(uuid) to authenticated;

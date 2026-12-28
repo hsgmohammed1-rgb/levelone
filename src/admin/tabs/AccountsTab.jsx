@@ -95,6 +95,7 @@ export function AccountsTab({ profile, onToast }) {
 
     setBusy(true);
     try {
+      // Tier 1: Supabase Edge Function (if deployed)
       const { data: fnData, error: fnErr } = await supabase.functions.invoke('manage-admin-user', {
         body: {
           action: 'create',
@@ -118,6 +119,72 @@ export function AccountsTab({ profile, onToast }) {
         return;
       }
 
+      // Tier 2: Direct Postgres RPC (creates confirmed user with ZERO emails sent — avoids rate limit)
+      const { data: rpcData, error: rpcErr } = await supabase.rpc('create_staff_user_by_admin', {
+        p_email: cleanEmail,
+        p_password: password,
+        p_display_name: cleanName,
+        p_role_label: roleLabel.trim() || 'مشرف',
+        p_is_super_admin: isSuper && profile.is_super_admin,
+        p_allowed_sections: finalSections,
+      });
+
+      if (!rpcErr && rpcData?.ok) {
+        await recordAuditLog(profile, 'إنشاء حساب إداري', { email: cleanEmail, sections: finalSections });
+        setEmail('');
+        setPassword('');
+        setDisplayName('');
+        setCreateErr('');
+        await loadAccounts();
+        onToast('تم إنشاء الحساب وتفعيله للدخول الفوري بنجاح ✓');
+        return;
+      }
+
+      if (rpcErr && /email_already_exists/i.test(rpcErr.message || '')) {
+        throw new Error(`البريد «${cleanEmail}» مسجّل من قبل — اكتب بريداً جديداً للمشرف`);
+      }
+
+      // Tier 3: Vercel Serverless Admin API (if SUPABASE_SECRET_KEY is configured in Vercel)
+      const { data: sess } = await supabase.auth.getSession();
+      const accessToken = sess?.session?.access_token;
+      if (accessToken) {
+        try {
+          const apiRes = await fetch('/api/manage-admin-user', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${accessToken}`,
+            },
+            body: JSON.stringify({
+              action: 'create',
+              email: cleanEmail,
+              password,
+              display_name: cleanName,
+              role_label: roleLabel.trim() || 'مشرف',
+              is_super_admin: isSuper && profile.is_super_admin,
+              allowed_sections: finalSections,
+            }),
+          });
+          const apiJson = await apiRes.json().catch(() => ({}));
+          if (apiRes.ok && apiJson?.ok) {
+            await recordAuditLog(profile, 'إنشاء حساب إداري', { email: cleanEmail, sections: finalSections });
+            setEmail('');
+            setPassword('');
+            setDisplayName('');
+            setCreateErr('');
+            await loadAccounts();
+            onToast('تم إنشاء الحساب وتفعيله للدخول الفوري بنجاح ✓');
+            return;
+          }
+          if (apiRes.status >= 400 && apiJson?.error) {
+            throw new Error(apiJson.error);
+          }
+        } catch (apiEx) {
+          if (/already|registered|exists|duplicate/i.test(apiEx?.message || '')) throw apiEx;
+        }
+      }
+
+      // Tier 4: Fallback client signUp (only works when Confirm Email is OFF or within SMTP quota)
       const tempClient = createEphemeralSupabaseClient();
       const { data: suData, error: suErr } = await tempClient.auth.signUp({
         email: cleanEmail,
@@ -126,6 +193,11 @@ export function AccountsTab({ profile, onToast }) {
       });
 
       if (suErr) {
+        if (/rate limit/i.test(suErr.message || '')) {
+          throw new Error(
+            'تجاوز حد إرسال رسائل البريد في Supabase (email rate limit exceeded). للحل الفوري بدون إرسال أي إيميل: شغّل كود SQL الخاص بدالة create_staff_user_by_admin في Supabase أو أوقف خيار Confirm email من Authentication ← Providers ← Email.'
+          );
+        }
         if (/already registered/i.test(suErr.message || '')) {
           throw new Error(`البريد «${cleanEmail}» مسجّل مسبقاً في نظام الدخول — استخدم بريداً آخر`);
         }
@@ -153,7 +225,6 @@ export function AccountsTab({ profile, onToast }) {
         throw insErr;
       }
 
-      // Auto-confirm email in auth.users so the new supervisor can log in immediately without email link
       let confirmed = Boolean(suData.session);
       if (!confirmed) {
         const { data: confRes, error: confErr } = await supabase.rpc('confirm_staff_user_by_admin', {
@@ -175,7 +246,7 @@ export function AccountsTab({ profile, onToast }) {
       );
     } catch (err) {
       const raw = String(err?.message || '');
-      const friendly = /duplicate key|admin_users_email_key|already registered/i.test(raw)
+      const friendly = /duplicate key|admin_users_email_key|already registered|email_already_exists/i.test(raw)
         ? `البريد «${cleanEmail}» مسجّل من قبل — استخدم بريداً جديداً مختلفاً عن ${profile.email}`
         : raw || 'فشل إنشاء الحساب';
       setCreateErr(friendly);
