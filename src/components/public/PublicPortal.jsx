@@ -9,6 +9,7 @@ import {
   restoreStoredVoterAuth,
   saveStoredVoterAuth,
   supabase,
+  withTimeout,
 } from '../../lib/supabase';
 import { AppIcon } from '../AppIcon';
 import { CurtainWipe } from '../CurtainWipe';
@@ -108,6 +109,9 @@ export function PublicPortal() {
   const prevIsOverRef = useRef(null);
   const knownMsgIdsRef = useRef(new Set());
   const skipNextAutoLoadRef = useRef(false);
+  const loadInFlightRef = useRef(false);
+  const lastLoadAtRef = useRef(0);
+  const [dbOffline, setDbOffline] = useState(false);
 
   const endAtMs = Date.parse(settings.end_at || DEFAULT_END_AT) || Date.parse(DEFAULT_END_AT);
   const isVotingClosed = !settings.voting_open || nowMs >= endAtMs;
@@ -148,74 +152,100 @@ export function PublicPortal() {
     const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
 
     if (!entered || voterToken.length < 24) {
-      const { data: gateData, error: gateErr } = await supabase.rpc('check_access_gate');
-      setResolvingGate(false);
-      if (!gateErr && gateData && gateData.allowed === false) {
-        setAccessBlock({ type: gateData.error || 'ip_banned', reason: gateData.reason || '' });
+      try {
+        const { data: gateData, error: gateErr } = await withTimeout(
+          supabase.rpc('check_access_gate'),
+          6000
+        );
+        if (gateErr) {
+          setDbOffline(true);
+          return { ok: false, offline: true };
+        }
+        setDbOffline(false);
+        if (gateData && gateData.allowed === false) {
+          setAccessBlock({ type: gateData.error || 'ip_banned', reason: gateData.reason || '' });
+          return { ok: false };
+        }
+        if (gateData?.allowed) {
+          setAccessBlock(null);
+          // Auto-restore existing account on this network/IP across any browser without asking for name again!
+          if (gateData.has_existing_account && gateData.voter_token && gateData.voter_name) {
+            const syncedToken = gateData.voter_token;
+            const syncedSecret = gateData.session_secret || '';
+            const syncedName = gateData.voter_name;
+            setVoterToken(syncedToken);
+            setSessionSecret(syncedSecret);
+            setVoterName(syncedName);
+            saveStoredVoterAuth({
+              voterToken: syncedToken,
+              sessionSecret: syncedSecret,
+              voterName: syncedName,
+              username: gateData.username || syncedName.toLowerCase(),
+            });
+            setEntered(true);
+            return { ok: true, token: syncedToken, secret: syncedSecret };
+          }
+        }
+        return { ok: false };
+      } catch {
+        setDbOffline(true);
+        setGateNotice((prev) => prev || 'تعذر الاتصال بخادم قاعدة البيانات حالياً — جاري إعادة المحاولة تلقائياً.');
+        return { ok: false, offline: true };
+      } finally {
+        setResolvingGate(false);
+      }
+    }
+
+    try {
+      const { data: ver, error: verErr } = await withTimeout(
+        supabase.rpc('verify_voter_session', {
+          p_voter_token: voterToken,
+          p_session_secret: sessionSecret || '',
+          p_user_agent: ua,
+        }),
+        6000
+      );
+
+      if (verErr) {
+        // Fallback only if new SQL hasn't been deployed yet (PGRST202)
+        if (verErr.code === 'PGRST202') return { ok: true, token: voterToken, secret: sessionSecret };
+        setDbOffline(true);
+        return { ok: false, offline: true };
+      }
+
+      setDbOffline(false);
+
+      if (!ver || ver.ok === false) {
+        const errCode = ver?.error || 'session_invalid';
+        if (errCode === 'ip_banned' || errCode === 'account_blocked' || errCode === 'account_suspended') {
+          setAccessBlock({ type: errCode, reason: ver?.reason || '' });
+        } else {
+          setAccessBlock(null);
+          forceLogoutToGate('انتهت جلستك أو تمت إزالة الحساب من الإدارة.');
+        }
         return { ok: false };
       }
-      if (!gateErr && gateData?.allowed) {
-        setAccessBlock(null);
-        // Auto-restore existing account on this network/IP across any browser without asking for name again!
-        if (gateData.has_existing_account && gateData.voter_token && gateData.voter_name) {
-          const syncedToken = gateData.voter_token;
-          const syncedSecret = gateData.session_secret || '';
-          const syncedName = gateData.voter_name;
-          setVoterToken(syncedToken);
-          setSessionSecret(syncedSecret);
-          setVoterName(syncedName);
-          saveStoredVoterAuth({
-            voterToken: syncedToken,
-            sessionSecret: syncedSecret,
-            voterName: syncedName,
-            username: gateData.username || syncedName.toLowerCase(),
-          });
-          setEntered(true);
-          return { ok: true, token: syncedToken, secret: syncedSecret };
-        }
+
+      setAccessBlock(null);
+      const syncedSecret = ver.session_secret || sessionSecret;
+      const syncedName = ver.voter_name || voterName;
+
+      if (syncedSecret !== sessionSecret || syncedName !== voterName) {
+        setSessionSecret(syncedSecret);
+        setVoterName(syncedName);
+        saveStoredVoterAuth({
+          voterToken,
+          sessionSecret: syncedSecret,
+          voterName: syncedName,
+          username: ver.username || syncedName.toLowerCase(),
+        });
       }
-      return { ok: false };
+
+      return { ok: true, token: voterToken, secret: syncedSecret };
+    } catch {
+      setDbOffline(true);
+      return { ok: false, offline: true };
     }
-
-    const { data: ver, error: verErr } = await supabase.rpc('verify_voter_session', {
-      p_voter_token: voterToken,
-      p_session_secret: sessionSecret || '',
-      p_user_agent: ua,
-    });
-
-    if (verErr) {
-      // Fallback only if new SQL hasn't been deployed yet (PGRST202)
-      if (verErr.code === 'PGRST202') return { ok: true, token: voterToken, secret: sessionSecret };
-      return { ok: false };
-    }
-
-    if (!ver || ver.ok === false) {
-      const errCode = ver?.error || 'session_invalid';
-      if (errCode === 'ip_banned' || errCode === 'account_blocked' || errCode === 'account_suspended') {
-        setAccessBlock({ type: errCode, reason: ver?.reason || '' });
-      } else {
-        setAccessBlock(null);
-        forceLogoutToGate('انتهت جلستك أو تمت إزالة الحساب من الإدارة.');
-      }
-      return { ok: false };
-    }
-
-    setAccessBlock(null);
-    const syncedSecret = ver.session_secret || sessionSecret;
-    const syncedName = ver.voter_name || voterName;
-
-    if (syncedSecret !== sessionSecret || syncedName !== voterName) {
-      setSessionSecret(syncedSecret);
-      setVoterName(syncedName);
-      saveStoredVoterAuth({
-        voterToken,
-        sessionSecret: syncedSecret,
-        voterName: syncedName,
-        username: ver.username || syncedName.toLowerCase(),
-      });
-    }
-
-    return { ok: true, token: voterToken, secret: syncedSecret };
   }, [entered, voterToken, sessionSecret, voterName, forceLogoutToGate]);
 
   const getSeenMsgSet = useCallback(() => {
@@ -314,15 +344,23 @@ export function PublicPortal() {
     [hasValidIdentity, voterToken, sessionSecret, syncMessagesList]
   );
 
-  const loadPublicData = useCallback(async () => {
+  const loadPublicData = useCallback(async (force = false) => {
     if (!isSupabaseConfigured) {
       setLoadingMods(false);
       return;
     }
+    if (loadInFlightRef.current) return;
+    if (!force && Date.now() - lastLoadAtRef.current < 4000) return;
 
-    const sessionCheck = await verifyGateAndSession();
+    loadInFlightRef.current = true;
+    lastLoadAtRef.current = Date.now();
 
     try {
+      const sessionCheck = await verifyGateAndSession();
+      if (sessionCheck.offline) {
+        return;
+      }
+
       // Preload mods & settings when gate is allowed (even before entering), so CurtainWipe opens directly onto rendered cards!
       const fetchVisibleMods = async () => {
         const res = await supabase
@@ -342,10 +380,15 @@ export function PublicPortal() {
         return res;
       };
 
-      const [{ data: modsData }, { data: settingsData }] = await Promise.all([
-        fetchVisibleMods(),
-        supabase.from('app_settings').select('voting_open, end_at, results_published, event_title').eq('id', 1).maybeSingle(),
-      ]);
+      const [{ data: modsData }, { data: settingsData }] = await withTimeout(
+        Promise.all([
+          fetchVisibleMods(),
+          supabase.from('app_settings').select('voting_open, end_at, results_published, event_title').eq('id', 1).maybeSingle(),
+        ]),
+        7000
+      );
+
+      setDbOffline(false);
 
       if (modsData) {
         setMods((prev) => (JSON.stringify(prev) === JSON.stringify(modsData) ? prev : modsData));
@@ -384,10 +427,10 @@ export function PublicPortal() {
         return res;
       };
 
-      const [{ data: myPicks }, { data: myMsgs }] = await Promise.all([
-        fetchPicks(),
-        fetchMsgs(),
-      ]);
+      const [{ data: myPicks }, { data: myMsgs }] = await withTimeout(
+        Promise.all([fetchPicks(), fetchMsgs()]),
+        7000
+      );
 
       if (Array.isArray(myPicks)) {
         const mapped = {};
@@ -400,21 +443,33 @@ export function PublicPortal() {
       if (Array.isArray(myMsgs)) {
         syncMessagesList(myMsgs);
       }
+    } catch {
+      setDbOffline(true);
     } finally {
+      loadInFlightRef.current = false;
       setLoadingMods(false);
     }
   }, [voterToken, sessionSecret, verifyGateAndSession, syncMessagesList]);
 
-  // Pre-gate & logged-in 3s sync + focus/visibility sync + instant Realtime alerts across devices
+  // Pre-gate & logged-in safe 20s sync (only visible tabs, non-overlapping) + Realtime alerts
   useEffect(() => {
     if (skipNextAutoLoadRef.current) {
       skipNextAutoLoadRef.current = false;
     } else {
-      loadPublicData();
+      loadPublicData(true);
     }
-    const timer = setInterval(loadPublicData, 3000);
-    const onFocus = () => loadPublicData();
+    const timer = setInterval(() => {
+      if (typeof document === 'undefined' || !document.hidden) {
+        loadPublicData(false);
+      }
+    }, 20000);
+    const onFocus = () => {
+      if (typeof document === 'undefined' || !document.hidden) {
+        loadPublicData(false);
+      }
+    };
     window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onFocus);
 
     let settingsChannel = null;
     let alertChannel = null;
@@ -447,6 +502,7 @@ export function PublicPortal() {
     return () => {
       clearInterval(timer);
       window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onFocus);
       if (settingsChannel) supabase.removeChannel(settingsChannel);
       if (alertChannel) supabase.removeChannel(alertChannel);
     };
@@ -850,6 +906,45 @@ export function PublicPortal() {
 
       {hasValidIdentity ? (
         <>
+          {dbOffline ? (
+            <div
+              style={{
+                position: 'fixed',
+                top: 12,
+                left: '50%',
+                transform: 'translateX(-50%)',
+                zIndex: 9999,
+                background: 'rgba(42, 14, 14, 0.94)',
+                border: '1px solid rgba(255, 107, 107, 0.55)',
+                color: '#ffd6d6',
+                padding: '8px 14px',
+                borderRadius: 999,
+                fontSize: 13,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 10,
+                boxShadow: '0 8px 24px rgba(0,0,0,.45)',
+              }}
+            >
+              <span>⚠️ تعذر الاتصال بقاعدة البيانات حالياً</span>
+              <button
+                type="button"
+                onClick={() => loadPublicData(true)}
+                style={{
+                  background: '#ff9b42',
+                  color: '#1b0d00',
+                  border: 0,
+                  borderRadius: 999,
+                  padding: '3px 10px',
+                  fontSize: 12,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                إعادة المحاولة
+              </button>
+            </div>
+          ) : null}
           <div id="app">
             <header className="pub-header">
               <img src="/logo.webp" alt="Level One" />

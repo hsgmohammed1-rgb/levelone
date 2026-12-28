@@ -203,3 +203,13 @@ export function saveVoterName(name) {
     // ignore storage quota errors
   }
 }
+
+export function withTimeout(promise, ms = 7000, message = 'request_timeout') {
+  let timerId;
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => {
+      timerId = setTimeout(() => reject(new Error(message)), ms);
+    }),
+  ]).finally(() => clearTimeout(timerId));
+}
