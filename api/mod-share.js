@@ -11,6 +11,27 @@ const CATEGORIES = [
   ['مود السنة', 'التاج الأكبر'],
 ];
 
+const THRONE_LEADERS = [
+  {
+    name: 'IIIBADR',
+    slug: 'iiibadr',
+    aliases: ['iiibadr', '1libadr', 'badr', 'throne_badr'],
+    banner_url: '/thrones/badr-x-banner.jpg',
+    img_url: '/thrones/badr-x-avatar.jpg',
+    categories: [5],
+    isThroneLeader: true,
+  },
+  {
+    name: 'Abdallah Alotaibi',
+    slug: 'iabo3tab',
+    aliases: ['iabo3tab', 'abdallah', 'abdallah_alotaibi', 'abdallah alotaibi', 'throne_abdallah'],
+    banner_url: '/thrones/abdallah-banner.jpg',
+    img_url: '/thrones/abdallah-avatar.jpg',
+    categories: [5],
+    isThroneLeader: true,
+  },
+];
+
 let cachedIndexHtml = '';
 let cachedIndexOrigin = '';
 
@@ -69,31 +90,40 @@ export default async function handler(req, res) {
   const publishableKey =
     process.env.VITE_SUPABASE_PUBLISHABLE_KEY || 'sb_publishable_Qe2PAxXers2kv4cBoLEQmw_9Js8SOCM';
 
-  let mod = null;
-  try {
-    const r = await fetch(
-      `${supabaseUrl}/rest/v1/mods?select=id,name,slug,kick,color,img_url,banner_url,categories&is_hidden=eq.false`,
-      {
-        headers: {
-          apikey: publishableKey,
-          Authorization: `Bearer ${publishableKey}`,
-        },
-        signal: AbortSignal.timeout(5000),
+  let mod = THRONE_LEADERS.find(
+    (t) =>
+      t.slug === slugLower ||
+      t.aliases.includes(slugLower) ||
+      t.name.toLowerCase() === slugLower ||
+      t.name.replace(/\s+/g, '_').toLowerCase() === slugLower
+  ) || null;
+
+  if (!mod) {
+    try {
+      const r = await fetch(
+        `${supabaseUrl}/rest/v1/mods?select=id,name,slug,kick,color,img_url,banner_url,categories&is_hidden=eq.false`,
+        {
+          headers: {
+            apikey: publishableKey,
+            Authorization: `Bearer ${publishableKey}`,
+          },
+          signal: AbortSignal.timeout(5000),
+        }
+      );
+      if (r.ok) {
+        const list = await r.json();
+        if (Array.isArray(list) && slugLower) {
+          mod = list.find(
+            (x) =>
+              normalizeSlug(x) === slugLower ||
+              String(x.name || '').trim().replace(/\s+/g, '_').toLowerCase() === slugLower ||
+              String(x.name || '').trim().toLowerCase() === slugLower
+          );
+        }
       }
-    );
-    if (r.ok) {
-      const list = await r.json();
-      if (Array.isArray(list) && slugLower) {
-        mod = list.find(
-          (x) =>
-            normalizeSlug(x) === slugLower ||
-            String(x.name || '').trim().replace(/\s+/g, '_').toLowerCase() === slugLower ||
-            String(x.name || '').trim().toLowerCase() === slugLower
-        );
-      }
+    } catch {
+      // fallback to generic Level One metadata
     }
-  } catch {
-    // fallback to generic Level One metadata
   }
 
   const finalSlug = mod ? normalizeSlug(mod) : slug || '';
@@ -117,7 +147,10 @@ export default async function handler(req, res) {
       hasStaticCard = false;
     }
 
-    if (hasStaticCard) {
+    if (mod.isThroneLeader) {
+      ogImage = `${origin}${mod.banner_url || mod.img_url}`;
+      ogImageType = 'image/jpeg';
+    } else if (hasStaticCard) {
       ogImage = `${origin}/og/${encodeURIComponent(finalSlug)}.jpg`;
       ogImageType = 'image/jpeg';
     } else if (/^https:\/\//i.test(mod.img_url || '')) {
@@ -129,9 +162,15 @@ export default async function handler(req, res) {
     }
   }
 
-  const title = mod ? `صوّت لـ ${modName} 🏆` : 'حفل جوائز مودات لفل ون 2026 | صوّت الآن';
+  const title = mod
+    ? mod.isThroneLeader
+      ? `👑 ${modName} · قائد ما وراء الكواليس`
+      : `صوّت لـ ${modName} 🏆`
+    : 'حفل جوائز مودات لفل ون 2026 | صوّت الآن';
   const desc = mod
-    ? `مرشح لـ ${catsText || 'جوائز المودات'} — صوّت الآن في Level One`
+    ? mod.isThroneLeader
+      ? 'صفحة خاصة لقائد ما وراء الكواليس في Level One Awards 2026'
+      : `مرشح لـ ${catsText || 'جوائز المودات'} — صوّت الآن في Level One`
     : 'عشر كؤوس، ومين يستاهلها؟ القرار بيدك — صوّت الآن لأفضل مود في Level One.';
   const canonicalUrl = mod ? `${origin}/m/${encodeURIComponent(finalSlug)}` : `${origin}/`;
 

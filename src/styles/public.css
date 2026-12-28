@@ -1133,22 +1133,78 @@ h1, h2, h3, button {
 }
 .thrones-card {
   width: min(100%, 355px);
-  margin: 0;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   position: relative;
-  background: transparent;
   filter: drop-shadow(0 16px 26px rgba(0, 0, 0, 0.72));
   transition: transform 0.35s cubic-bezier(0.2, 1.4, 0.35, 1), filter 0.35s ease;
   animation: throneIn 0.75s var(--td, 0s) cubic-bezier(0.2, 1.35, 0.35, 1) both;
 }
 .thrones-card:hover {
   transform: translateY(-8px) scale(1.025);
-  filter: drop-shadow(0 22px 34px rgba(0, 0, 0, 0.8)) drop-shadow(0 0 22px rgba(255, 194, 74, 0.28));
+  filter: drop-shadow(0 22px 34px rgba(0, 0, 0, 0.8)) drop-shadow(0 0 26px rgba(255, 122, 26, 0.42));
+}
+.thrones-card:active {
+  transform: translateY(-2px) scale(0.99);
+}
+.thrones-card:focus-visible {
+  outline: 2px solid #ff9a2e;
+  outline-offset: 6px;
+  border-radius: 20px;
 }
 .thrones-card svg {
   display: block;
   width: 100%;
   height: auto;
   overflow: visible;
+}
+.thrones-cta {
+  margin-top: 8px;
+  padding: 4px 14px;
+  border-radius: 999px;
+  font: 800 12.5px Cairo, sans-serif;
+  color: #ffe3a8;
+  background: linear-gradient(180deg, #3b1704cc, #140702cc);
+  border: 1px solid #ff8c2b77;
+  box-shadow: 0 4px 14px #0008;
+  transition: transform 0.25s ease, border-color 0.25s ease, color 0.25s ease;
+}
+.thrones-card:hover .thrones-cta {
+  border-color: #ffb84d;
+  color: #fff;
+  transform: translateY(-2px);
+}
+.pf-throne-bio {
+  font-size: 13px;
+  color: #ffb985;
+  margin-top: 4px;
+}
+.pf-a.throne-honor {
+  max-width: 420px;
+  flex: 1 1 320px;
+  background: linear-gradient(180deg, rgba(255, 106, 19, 0.22), #0d0604 88%);
+  box-shadow: 0 0 34px rgba(255, 106, 19, 0.32);
+}
+.pf-throne-badge {
+  display: inline-block;
+  padding: 3px 12px;
+  margin-bottom: 8px;
+  border-radius: 999px;
+  font-style: normal;
+  font-size: 12px;
+  font-weight: 800;
+  color: #2a0f00;
+  background: linear-gradient(90deg, #ffe58a, #ff7a1a);
+  box-shadow: 0 0 14px rgba(255, 122, 26, 0.45);
 }
 @keyframes throneIn {
   from {

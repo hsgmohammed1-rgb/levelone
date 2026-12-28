@@ -1,27 +1,5 @@
 import React, { useMemo } from 'react';
-
-const THRONES_DATA = [
-  {
-    id: 'throne_badr',
-    name: 'IIIBADR',
-    src: '/thrones/iiibadr.jpeg',
-    iw: 700,
-    ih: 700,
-    z: 1.9,
-    x: -16.8,
-    y: 40.6,
-  },
-  {
-    id: 'throne_abdallah',
-    name: 'Abdallah Alotaibi',
-    src: '/thrones/abdallah.jpeg',
-    iw: 379,
-    ih: 379,
-    z: 1.18,
-    x: -9.2,
-    y: 4.3,
-  },
-];
+import { THRONE_LEADERS } from '../../lib/thronesData';
 
 function escapeXml(str) {
   return String(str ?? '').replace(/[&<>"']/g, (c) => ({
@@ -181,7 +159,7 @@ function buildThroneSvgMarkup(p, o) {
     ${P('M208 322C225 266 268 258 300 290C332 258 375 266 392 322C358 304 335 318 300 350C265 318 242 304 208 322Z', '#fff8ea', '#d9b98a', 3)}${erm}
     <ellipse cx="300" cy="222" rx="66" ry="76" fill="#1a0a03" stroke="${G}" stroke-width="12"/>
     <g clip-path="url(#${p}c)">
-      <image href="${escapeXml(o.src)}" x="${imgX}" y="${imgY}" width="${imgW}" height="${imgH}" preserveAspectRatio="none"/>
+      <image href="${escapeXml(o.throneSrc)}" x="${imgX}" y="${imgY}" width="${imgW}" height="${imgH}" preserveAspectRatio="none"/>
     </g>
     <ellipse cx="300" cy="222" rx="65" ry="75" fill="none" stroke="#fff0c2" stroke-width="2"/>
     <ellipse cx="300" cy="222" rx="73" ry="83" fill="none" stroke="#ff6a00" stroke-width="3" stroke-dasharray="2 9" stroke-linecap="round"/>
@@ -196,10 +174,10 @@ function buildThroneSvgMarkup(p, o) {
   `;
 }
 
-export function TwoThrones() {
+export function TwoThrones({ onOpenProfile }) {
   const rendered = useMemo(
     () =>
-      THRONES_DATA.map((item) => ({
+      THRONE_LEADERS.map((item) => ({
         ...item,
         markup: buildThroneSvgMarkup(item.id, item),
       })),
@@ -216,18 +194,22 @@ export function TwoThrones() {
 
       <div className="thrones-grid">
         {rendered.map((item, idx) => (
-          <figure
+          <button
             key={item.id}
+            type="button"
             className="thrones-card"
             style={{ '--td': `${idx * 0.14}s` }}
+            aria-label={`فتح صفحة ${item.name} الخاصة`}
+            onClick={() => onOpenProfile?.(item.slug)}
           >
             <svg
               viewBox="0 0 600 810"
               role="img"
-              aria-label={`${item.name} على عرشه`}
+              aria-hidden="true"
               dangerouslySetInnerHTML={{ __html: item.markup }}
             />
-          </figure>
+            <span className="thrones-cta">👑 عرض الصفحة الخاصة</span>
+          </button>
         ))}
       </div>
     </section>

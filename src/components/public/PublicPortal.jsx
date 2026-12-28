@@ -978,7 +978,7 @@ export function PublicPortal() {
                     <CategoryStageTrophy catIdx={catIdx} />
                   </div>
 
-                  {catIdx === 5 ? <TwoThrones /> : null}
+                  {catIdx === 5 ? <TwoThrones onOpenProfile={openModProfile} /> : null}
 
                   <div className="grid">
                     {loadingMods ? (

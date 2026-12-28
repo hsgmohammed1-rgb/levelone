@@ -7,6 +7,7 @@ import {
   SITE_URL,
   socialLink,
 } from '../../lib/constants';
+import { findThroneLeaderBySlug, THRONE_LEADERS } from '../../lib/thronesData';
 import { AppIcon } from '../AppIcon';
 import { FlatTrophy } from '../Trophy3D';
 import { ModAvatar, ModBanner } from './Avatar';
@@ -27,13 +28,16 @@ export function ModProfileModal({
   const pfRef = useRef(null);
 
   const normalizedKey = String(slugKey || '').trim().replace(/\/+$/, '').toLowerCase();
-  const mod = mods.find(
-    (x) =>
-      !x.is_hidden &&
-      (getModSlug(x).toLowerCase() === normalizedKey ||
-        String(x.name).trim().replace(/\s+/g, '_').toLowerCase() === normalizedKey ||
-        String(x.name).trim().toLowerCase() === normalizedKey)
-  );
+  const throneLeader = findThroneLeaderBySlug(normalizedKey);
+  const mod =
+    throneLeader ||
+    mods.find(
+      (x) =>
+        !x.is_hidden &&
+        (getModSlug(x).toLowerCase() === normalizedKey ||
+          String(x.name).trim().replace(/\s+/g, '_').toLowerCase() === normalizedKey ||
+          String(x.name).trim().toLowerCase() === normalizedKey)
+    );
 
   useEffect(() => {
     document.documentElement.style.overflow = 'hidden';
@@ -47,7 +51,7 @@ export function ModProfileModal({
     };
   }, [mod]);
 
-  if (!mod && loadingMods) {
+  if (!mod && loadingMods && !throneLeader) {
     return (
       <div id="pf" style={{ '--m': '#ff6a13' }}>
         <div className="nf">
@@ -70,23 +74,27 @@ export function ModProfileModal({
     );
   }
 
+  const isThrone = Boolean(mod.isThroneLeader);
   const slug = getModSlug(mod);
   const baseUrl = SITE_URL ? SITE_URL.replace(/\/?$/, '/') : window.location.origin + '/';
   const shareUrl = `${baseUrl}m/${encodeURIComponent(slug)}`;
   const mine = CATEGORIES.map((_, i) => i).filter((i) => (mod.categories || []).includes(i));
 
-  const winCats = isOver
+  const winCats = isOver && !isThrone
     ? publicWinners.filter((w) => w.mod_id === mod.id || w.mod_name === mod.name).map((w) => w.category_id)
     : [];
-  const totalWonPts = isOver
+  const totalWonPts = isOver && !isThrone
     ? publicWinners
         .filter((w) => w.mod_id === mod.id || w.mod_name === mod.name)
         .reduce((acc, w) => acc + Number(w.total_points || 0), 0)
     : 0;
 
+  const tweetText = isThrone
+    ? `${mod.name} — قائد ما وراء الكواليس في Level One 👑`
+    : `صوّتوا لـ ${mod.name} في حفل جوائز مودات Level One 🏆`;
   const tweetShareUrl =
     'https://twitter.com/intent/tweet?text=' +
-    encodeURIComponent(`صوّتوا لـ ${mod.name} في حفل جوائز مودات Level One 🏆`) +
+    encodeURIComponent(tweetText) +
     '&url=' +
     encodeURIComponent(shareUrl);
 
@@ -114,8 +122,11 @@ export function ModProfileModal({
           </div>
           <h1>{mod.name}</h1>
           <p className="pf-role">
-            مود Level One{mod.kick && !/^http/.test(mod.kick) ? ` · @${mod.kick}` : ''}
+            {isThrone
+              ? mod.roleTitle
+              : `مود Level One${mod.kick && !/^http/.test(mod.kick) ? ` · @${mod.kick}` : ''}`}
           </p>
+          {isThrone && mod.bio ? <p className="pf-throne-bio">{mod.bio}</p> : null}
 
           <div className="so">
             {['kick', 'x', 'discord'].map((net) => {
@@ -171,98 +182,154 @@ export function ModProfileModal({
           </p>
         </div>
 
-        <h2>
-          {mine.length === 1
-            ? 'مرشح لجائزة'
-            : mine.length === 2
-              ? 'مرشح لجائزتين'
-              : `مرشح لـ ${mine.length} جوائز`}
-        </h2>
+        {isThrone ? (
+          <>
+            <h2>👑 العرش الملكي · ما وراء الكواليس</h2>
+            <div className="pf-aw">
+              <div className="pf-a throne-honor">
+                <em className="pf-throne-badge">👑 تكريم وراء الكواليس</em>
+                <FlatTrophy catIdx={5} withLogo={false} />
+                <h4>{CATEGORIES[5][0]}</h4>
+                <small>{CATEGORIES[5][1]} — صفحة خاصة مرفوعة لقسم الكواليس فقط</small>
+                <button type="button" className="on" onClick={onClose}>
+                  ← العودة لقسم ورا الكواليس
+                </button>
+              </div>
+            </div>
 
-        <div className="pf-aw">
-          {mine.length ? (
-            mine.map((catIdx, idx) => {
-              const isSelected = picks[catIdx] === mod.name;
-              const isUsed = Boolean(picks[catIdx]) && !isSelected;
-              const isWon = winCats.includes(catIdx);
-              return (
-                <div
-                  key={catIdx}
-                  className={`pf-a ${isWon ? 'won' : ''} ${isSelected ? 'picked' : ''}`}
-                  style={{ animationDelay: `${idx * 0.12}s` }}
-                >
-                  {isWon ? <em>👑 فاز</em> : isSelected ? <em className="pf-voted-badge">✓ اختيارك</em> : null}
-                  <FlatTrophy catIdx={catIdx} withLogo={catIdx === 0} />
-                  <h4>{CATEGORIES[catIdx][0]}</h4>
-                  <small>{CATEGORIES[catIdx][1]}</small>
-                  {!isVotingClosed ? (
-                    <button
-                      type="button"
-                      className={isSelected ? 'on' : isUsed ? 'used' : ''}
-                      onClick={(e) => {
-                        const rect = e.currentTarget.getBoundingClientRect();
-                        onVote(catIdx, mod, rect);
-                      }}
-                    >
-                      {isSelected ? (
-                        '✓ انشر تصويتك على X'
-                      ) : isUsed ? (
-                        <>
-                          <AppIcon name="lock" />
-                          صوّتت لغيره
-                        </>
-                      ) : (
-                        'صوّت له'
-                      )}
-                    </button>
-                  ) : isSelected ? (
-                    <button
-                      type="button"
-                      className="on"
-                      onClick={(e) => {
-                        const rect = e.currentTarget.getBoundingClientRect();
-                        onVote(catIdx, mod, rect);
-                      }}
-                    >
-                      ✓ انشر تصويتك على X
-                    </button>
-                  ) : null}
-                </div>
-              );
-            })
-          ) : (
-            <p>لسا ما انحددت فئاته</p>
-          )}
-        </div>
-
-        {isOver && totalWonPts > 0 ? (
-          <p className="pf-pts">
-            مجموع نقاط الفوز: <b>{totalWonPts}</b>
-          </p>
-        ) : null}
-
-        <h3>باقي المودات</h3>
-        <div className="pf-others">
-          {mods
-            .filter((x) => x.id !== mod.id && !x.is_hidden)
-            .map((other) => {
-              const os = getModSlug(other);
-              return (
+            <h3>قادة ونجوم ورا الكواليس</h3>
+            <div className="pf-others">
+              {THRONE_LEADERS.filter((t) => t.id !== mod.id).map((partner) => (
                 <a
-                  key={other.id}
-                  href={`#mod/${encodeURIComponent(os)}`}
-                  style={{ '--m': safeHex(other.color) }}
+                  key={partner.id}
+                  href={`#mod/${encodeURIComponent(partner.slug)}`}
+                  style={{ '--m': safeHex(partner.color) }}
                   onClick={(e) => {
                     e.preventDefault();
-                    onNavigateMod(os);
+                    onNavigateMod(partner.slug);
                   }}
                 >
-                  <ModAvatar mod={other} />
-                  <span>{other.name}</span>
+                  <ModAvatar mod={partner} />
+                  <span>👑 {partner.name}</span>
                 </a>
-              );
-            })}
-        </div>
+              ))}
+              {mods
+                .filter((x) => !x.is_hidden && (x.categories || []).includes(5))
+                .map((other) => {
+                  const os = getModSlug(other);
+                  return (
+                    <a
+                      key={other.id}
+                      href={`#mod/${encodeURIComponent(os)}`}
+                      style={{ '--m': safeHex(other.color) }}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        onNavigateMod(os);
+                      }}
+                    >
+                      <ModAvatar mod={other} />
+                      <span>{other.name}</span>
+                    </a>
+                  );
+                })}
+            </div>
+          </>
+        ) : (
+          <>
+            <h2>
+              {mine.length === 1
+                ? 'مرشح لجائزة'
+                : mine.length === 2
+                  ? 'مرشح لجائزتين'
+                  : `مرشح لـ ${mine.length} جوائز`}
+            </h2>
+
+            <div className="pf-aw">
+              {mine.length ? (
+                mine.map((catIdx, idx) => {
+                  const isSelected = picks[catIdx] === mod.name;
+                  const isUsed = Boolean(picks[catIdx]) && !isSelected;
+                  const isWon = winCats.includes(catIdx);
+                  return (
+                    <div
+                      key={catIdx}
+                      className={`pf-a ${isWon ? 'won' : ''} ${isSelected ? 'picked' : ''}`}
+                      style={{ animationDelay: `${idx * 0.12}s` }}
+                    >
+                      {isWon ? <em>👑 فاز</em> : isSelected ? <em className="pf-voted-badge">✓ اختيارك</em> : null}
+                      <FlatTrophy catIdx={catIdx} withLogo={catIdx === 0} />
+                      <h4>{CATEGORIES[catIdx][0]}</h4>
+                      <small>{CATEGORIES[catIdx][1]}</small>
+                      {!isVotingClosed ? (
+                        <button
+                          type="button"
+                          className={isSelected ? 'on' : isUsed ? 'used' : ''}
+                          onClick={(e) => {
+                            const rect = e.currentTarget.getBoundingClientRect();
+                            onVote(catIdx, mod, rect);
+                          }}
+                        >
+                          {isSelected ? (
+                            '✓ انشر تصويتك على X'
+                          ) : isUsed ? (
+                            <>
+                              <AppIcon name="lock" />
+                              صوّتت لغيره
+                            </>
+                          ) : (
+                            'صوّت له'
+                          )}
+                        </button>
+                      ) : isSelected ? (
+                        <button
+                          type="button"
+                          className="on"
+                          onClick={(e) => {
+                            const rect = e.currentTarget.getBoundingClientRect();
+                            onVote(catIdx, mod, rect);
+                          }}
+                        >
+                          ✓ انشر تصويتك على X
+                        </button>
+                      ) : null}
+                    </div>
+                  );
+                })
+              ) : (
+                <p>لسا ما انحددت فئاته</p>
+              )}
+            </div>
+
+            {isOver && totalWonPts > 0 ? (
+              <p className="pf-pts">
+                مجموع نقاط الفوز: <b>{totalWonPts}</b>
+              </p>
+            ) : null}
+
+            <h3>باقي المودات</h3>
+            <div className="pf-others">
+              {mods
+                .filter((x) => x.id !== mod.id && !x.is_hidden)
+                .map((other) => {
+                  const os = getModSlug(other);
+                  return (
+                    <a
+                      key={other.id}
+                      href={`#mod/${encodeURIComponent(os)}`}
+                      style={{ '--m': safeHex(other.color) }}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        onNavigateMod(os);
+                      }}
+                    >
+                      <ModAvatar mod={other} />
+                      <span>{other.name}</span>
+                    </a>
+                  );
+                })}
+            </div>
+          </>
+        )}
       </div>
     </div>
   );
