@@ -91,6 +91,9 @@ export function RequestsTab({ profile, onToast }) {
 
       const orderFields = buildEndOrderForMod(allMods || [], nextCats, existing);
 
+      const nextStreamer =
+        String(r.streamer_name || '').trim().slice(0, 60) || existing?.streamer_name || '';
+
       const modPayload = {
         name: modName,
         slug: existing?.slug || getModSlug({ kick: nextKick, name: modName }),
@@ -98,6 +101,7 @@ export function RequestsTab({ profile, onToast }) {
         kick: nextKick,
         x_handle: nextX,
         discord: nextDiscord,
+        streamer_name: nextStreamer,
         avatar_source: nextSource,
         img_url: nextImg,
         banner_url: nextBanner,
@@ -110,9 +114,16 @@ export function RequestsTab({ profile, onToast }) {
 
       const saveModWithOrderFallback = async (op) => {
         const res = await op(modPayload);
-        if (res.error && /category_orders/i.test(res.error.message || '')) {
-          const { category_orders: _omit, ...withoutCatOrders } = modPayload;
-          return op(withoutCatOrders);
+        if (res.error && /category_orders|streamer_name/i.test(res.error.message || '')) {
+          const stripped = { ...modPayload };
+          if (/category_orders/i.test(res.error.message || '')) delete stripped.category_orders;
+          if (/streamer_name/i.test(res.error.message || '')) delete stripped.streamer_name;
+          const retry = await op(stripped);
+          if (retry.error && /category_orders|streamer_name/i.test(retry.error.message || '')) {
+            const { category_orders: _o1, streamer_name: _o2, ...plain } = modPayload;
+            return op(plain);
+          }
+          return retry;
         }
         return res;
       };
@@ -135,6 +146,7 @@ export function RequestsTab({ profile, onToast }) {
       await recordAuditLog(profile, 'قبول طلب مود', {
         type: r.request_type,
         mod: modName,
+        streamer_name: nextStreamer || undefined,
         kick_sender: r.verified_chat_sender,
       });
       await loadRequests();
@@ -261,6 +273,12 @@ export function RequestsTab({ profile, onToast }) {
 
               {r.reject_reason ? (
                 <div className="adm-user-reason">{r.reject_reason}</div>
+              ) : null}
+
+              {r.streamer_name ? (
+                <p style={{ marginTop: 4, marginBottom: 6, fontSize: 13.5, color: '#ffc857' }}>
+                  🎙️ مود عند الستريمر: <b>{r.streamer_name}</b>
+                </p>
               ) : null}
 
               <p dir="ltr" style={{ fontSize: 13, color: '#c6bedb' }}>

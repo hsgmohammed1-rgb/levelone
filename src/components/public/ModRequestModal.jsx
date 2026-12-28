@@ -28,6 +28,7 @@ const REQ_TYPES = {
 
 const FIELD_LABELS = {
   name: 'اسمك',
+  streamer_name: 'أنت مود عند أي ستريمر؟',
   kick: 'يوزرك في كيك',
   x_handle: 'يوزرك في تويتر X',
   discord: 'يوزرك في دسكورد (اختياري)',
@@ -48,6 +49,7 @@ export function ModRequestModal({ mods, onApplied, onViewMod, onClose }) {
   const [who, setWho] = useState('');
   const [targetModId, setTargetModId] = useState(null);
   const [name, setName] = useState('');
+  const [streamerName, setStreamerName] = useState('');
   const [kick, setKick] = useState('');
   const [xHandle, setXHandle] = useState('');
   const [discord, setDiscord] = useState('');
@@ -484,7 +486,9 @@ export function ModRequestModal({ mods, onApplied, onViewMod, onClose }) {
 
     if (step === 1) {
       if (reqType === 'add') {
-        if (!name.trim() || !ck || !cx) return 'الاسم ويوزر كيك وتويتر مطلوبين';
+        if (!name.trim() || !streamerName.trim() || !ck || !cx) {
+          return 'الاسم واسم الستريمر (أنت مود عند من؟) ويوزر كيك وتويتر مطلوبين';
+        }
         if (mods.some((m) => m.name.toLowerCase() === name.trim().toLowerCase())) {
           return 'اسمك موجود، اختر «غيّر فئاتي» أو «عدّل بياناتي»';
         }
@@ -560,6 +564,7 @@ export function ModRequestModal({ mods, onApplied, onViewMod, onClose }) {
 
       const colorToSend =
         reqType === 'add' || colorChanged || src ? safeHex(designColor) : '';
+      const cleanStreamer = reqType === 'add' ? streamerName.trim().slice(0, 60) : '';
 
       let { data, error } = await supabase.rpc('create_mod_request_with_verification', {
         p_requester_token: getVoterToken(),
@@ -575,9 +580,10 @@ export function ModRequestModal({ mods, onApplied, onViewMod, onClose }) {
         p_extracted_banner_url: finalBanner || '',
         p_categories: cats,
         p_color: colorToSend,
+        p_streamer_name: cleanStreamer,
       });
 
-      // Fallback if 13-arg function hasn't been reloaded in Supabase schema yet
+      // Fallback if 14-arg function hasn't been reloaded in Supabase schema yet
       if (error?.code === 'PGRST202') {
         const fb = await supabase.rpc('create_mod_request_with_verification', {
           p_requester_token: getVoterToken(),
@@ -592,9 +598,28 @@ export function ModRequestModal({ mods, onApplied, onViewMod, onClose }) {
           p_extracted_img_url: finalImg || '',
           p_extracted_banner_url: finalBanner || '',
           p_categories: cats,
+          p_color: colorToSend,
         });
         data = fb.data;
         error = fb.error;
+        if (error?.code === 'PGRST202') {
+          const fb2 = await supabase.rpc('create_mod_request_with_verification', {
+            p_requester_token: getVoterToken(),
+            p_request_type: reqType,
+            p_target_mod_id: targetModId || null,
+            p_target_mod_name: who || '',
+            p_name: reqType === 'add' ? name.trim().slice(0, 24) : '',
+            p_kick: reqType === 'add' ? cleanHandle(kick) : '',
+            p_x_handle: cleanHandle(xHandle),
+            p_discord: cleanHandle(discord),
+            p_avatar_source: src || '',
+            p_extracted_img_url: finalImg || '',
+            p_extracted_banner_url: finalBanner || '',
+            p_categories: cats,
+          });
+          data = fb2.data;
+          error = fb2.error;
+        }
       }
 
       if (error) {
@@ -728,18 +753,37 @@ export function ModRequestModal({ mods, onApplied, onViewMod, onClose }) {
 
   const renderInputs = (keys) =>
     keys.map((k) => {
-      const val = k === 'name' ? name : k === 'kick' ? kick : k === 'x_handle' ? xHandle : discord;
+      const val =
+        k === 'name'
+          ? name
+          : k === 'streamer_name'
+            ? streamerName
+            : k === 'kick'
+              ? kick
+              : k === 'x_handle'
+                ? xHandle
+                : discord;
       const setter =
-        k === 'name' ? setName : k === 'kick' ? setKick : k === 'x_handle' ? setXHandle : setDiscord;
+        k === 'name'
+          ? setName
+          : k === 'streamer_name'
+            ? setStreamerName
+            : k === 'kick'
+              ? setKick
+              : k === 'x_handle'
+                ? setXHandle
+                : setDiscord;
+      const iconName = k === 'x_handle' ? 'x' : k === 'streamer_name' ? 'streamer' : k;
       return (
         <label key={k}>
           {FIELD_LABELS[k]}
           <span className="fld">
-            <AppIcon name={k === 'x_handle' ? 'x' : k} />
+            <AppIcon name={iconName} />
             <input
               value={val}
-              maxLength={32}
-              dir={k === 'name' ? 'rtl' : 'ltr'}
+              maxLength={k === 'streamer_name' ? 60 : 32}
+              dir={k === 'name' || k === 'streamer_name' ? 'rtl' : 'ltr'}
+              placeholder={k === 'streamer_name' ? 'مثال: HSG أو اسم الستريمر' : undefined}
               onChange={(e) => setter(e.target.value)}
             />
           </span>
@@ -941,6 +985,7 @@ export function ModRequestModal({ mods, onApplied, onViewMod, onClose }) {
                     setWho('');
                     setTargetModId(null);
                     setName('');
+                    setStreamerName('');
                     setKick('');
                     setXHandle('');
                     setDiscord('');
@@ -966,7 +1011,9 @@ export function ModRequestModal({ mods, onApplied, onViewMod, onClose }) {
               ))
             : null}
 
-          {step === 1 && reqType === 'add' ? renderInputs(['name', 'kick', 'x_handle', 'discord']) : null}
+          {step === 1 && reqType === 'add'
+            ? renderInputs(['name', 'streamer_name', 'kick', 'x_handle', 'discord'])
+            : null}
 
           {step === 1 && reqType !== 'add' ? (
             <>
@@ -1059,6 +1106,7 @@ export function ModRequestModal({ mods, onApplied, onViewMod, onClose }) {
               <div className="sum">
                 {[
                   ['الاسم', who || name],
+                  ['مود عند الستريمر', reqType === 'add' ? streamerName.trim() : ''],
                   ['كيك (للتوثيق)', effectiveKickHandle],
                   ['تويتر X', cleanHandle(xHandle)],
                   ['دسكورد', cleanHandle(discord)],

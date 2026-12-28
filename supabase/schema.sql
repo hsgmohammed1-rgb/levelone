@@ -95,6 +95,7 @@ create table if not exists public.mods (
 );
 
 alter table public.mods add column if not exists category_orders jsonb not null default '{}';
+alter table public.mods add column if not exists streamer_name text not null default '';
 
 -- Ensure any newly inserted mod lands at the END of the list and at the END of each category
 create or replace function public.assign_last_mod_order_on_insert()
@@ -230,6 +231,7 @@ create table if not exists public.mod_requests (
   target_mod_id int references public.mods(id) on delete set null,
   target_mod_name text not null default '',
   name text not null default '',
+  streamer_name text not null default '',
   kick text not null default '',
   x_handle text not null default '',
   discord text not null default '',
@@ -253,6 +255,7 @@ create table if not exists public.mod_requests (
 );
 
 alter table public.mod_requests add column if not exists color text not null default '';
+alter table public.mod_requests add column if not exists streamer_name text not null default '';
 alter table public.mod_requests add column if not exists verify_code text not null default '';
 alter table public.mod_requests add column if not exists verify_kick_username text not null default '';
 alter table public.mod_requests add column if not exists verified_at timestamptz;
@@ -1589,6 +1592,7 @@ as $$
 $$;
 
 drop function if exists public.create_mod_request_with_verification(text, text, int, text, text, text, text, text, text, text, text, int[]);
+drop function if exists public.create_mod_request_with_verification(text, text, int, text, text, text, text, text, text, text, text, int[], text);
 create or replace function public.create_mod_request_with_verification(
   p_requester_token text,
   p_request_type text,
@@ -1602,7 +1606,8 @@ create or replace function public.create_mod_request_with_verification(
   p_extracted_img_url text default '',
   p_extracted_banner_url text default '',
   p_categories int[] default '{}',
-  p_color text default ''
+  p_color text default '',
+  p_streamer_name text default ''
 )
 returns jsonb
 language plpgsql
@@ -1616,6 +1621,7 @@ declare
   v_target_id int := null;
   v_target_name text := '';
   v_clean_name text := left(regexp_replace(trim(coalesce(p_name, '')), '\s+', ' ', 'g'), 24);
+  v_streamer text := left(regexp_replace(trim(coalesce(p_streamer_name, '')), '\s+', ' ', 'g'), 60);
   v_kick text := trim(regexp_replace(coalesce(p_kick, ''), '^@', ''));
   v_x text := trim(regexp_replace(coalesce(p_x_handle, ''), '^@', ''));
   v_dc text := trim(regexp_replace(coalesce(p_discord, ''), '^@', ''));
@@ -1683,7 +1689,7 @@ begin
   v_expires := now() + interval '15 minutes';
 
   insert into public.mod_requests (
-    request_type, target_mod_id, target_mod_name, name,
+    request_type, target_mod_id, target_mod_name, name, streamer_name,
     kick, x_handle, discord, avatar_source,
     extracted_img_url, extracted_banner_url, categories, color,
     status, requester_token, verify_code, verify_kick_username, verify_expires_at
@@ -1693,6 +1699,7 @@ begin
     v_target_id,
     v_target_name,
     case when v_type = 'add' then v_clean_name else '' end,
+    case when v_type = 'add' then v_streamer else '' end,
     v_kick, v_x, v_dc, coalesce(p_avatar_source, ''),
     coalesce(p_extracted_img_url, ''), coalesce(p_extracted_banner_url, ''), coalesce(p_categories, '{}'), v_color,
     'awaiting_verification', v_tok, v_code, v_verify_kick, v_expires
@@ -1758,6 +1765,7 @@ begin
     'request_type', v_req.request_type,
     'target_mod_id', v_req.target_mod_id,
     'target_mod_name', coalesce(nullif(v_req.target_mod_name, ''), v_req.name),
+    'streamer_name', coalesce(v_req.streamer_name, ''),
     'mod_slug', coalesce(v_slug, ''),
     'kick', v_req.kick,
     'x_handle', v_req.x_handle,
@@ -2648,8 +2656,8 @@ grant execute on function public.get_my_picks(text, text) to anon, authenticated
 revoke all on function public.get_my_messages(text, text) from public;
 grant execute on function public.get_my_messages(text, text) to anon, authenticated;
 
-revoke all on function public.create_mod_request_with_verification(text, text, int, text, text, text, text, text, text, text, text, int[], text) from public;
-grant execute on function public.create_mod_request_with_verification(text, text, int, text, text, text, text, text, text, text, text, int[], text) to anon, authenticated;
+revoke all on function public.create_mod_request_with_verification(text, text, int, text, text, text, text, text, text, text, text, int[], text, text) from public;
+grant execute on function public.create_mod_request_with_verification(text, text, int, text, text, text, text, text, text, text, text, int[], text, text) to anon, authenticated;
 
 revoke all on function public.get_my_pending_mod_request(text, uuid) from public;
 grant execute on function public.get_my_pending_mod_request(text, uuid) to anon, authenticated;

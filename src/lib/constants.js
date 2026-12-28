@@ -42,6 +42,7 @@ export const UI_ICONS = {
   img: 'M3 5h18v14H3zM3 16l5-5 5 5 3-3 5 5M16 9h.01',
   ok: 'M5 13l4 4L19 7',
   shield: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z',
+  streamer: 'M12 3l3 6 6 1-4 4 1 6-6-3-6 3 1-6-4-4 6-1z',
 };
 
 export const ADMIN_SECTIONS = [

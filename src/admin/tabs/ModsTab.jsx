@@ -35,6 +35,7 @@ export function ModsTab({ profile, onToast }) {
     setDraft({
       id: null,
       name: '',
+      streamer_name: '',
       kick: '',
       x_handle: '',
       discord: '',
@@ -73,6 +74,7 @@ export function ModsTab({ profile, onToast }) {
       const payload = {
         name: cleanName,
         slug: getModSlug({ ...draft, name: cleanName }),
+        streamer_name: String(draft.streamer_name || '').trim().slice(0, 60),
         kick: cleanHandle(draft.kick),
         x_handle: cleanHandle(draft.x_handle),
         discord: cleanHandle(draft.discord),
@@ -89,9 +91,16 @@ export function ModsTab({ profile, onToast }) {
 
       const saveWithFallback = async (op) => {
         const res = await op(payload);
-        if (res.error && /category_orders/i.test(res.error.message || '')) {
-          const { category_orders: _omit, ...rest } = payload;
-          return op(rest);
+        if (res.error && /category_orders|streamer_name/i.test(res.error.message || '')) {
+          const stripped = { ...payload };
+          if (/category_orders/i.test(res.error.message || '')) delete stripped.category_orders;
+          if (/streamer_name/i.test(res.error.message || '')) delete stripped.streamer_name;
+          const retry = await op(stripped);
+          if (retry.error && /category_orders|streamer_name/i.test(retry.error.message || '')) {
+            const { category_orders: _o1, streamer_name: _o2, ...plain } = payload;
+            return op(plain);
+          }
+          return retry;
         }
         return res;
       };
@@ -209,6 +218,7 @@ export function ModsTab({ profile, onToast }) {
         const catsText = (m.categories || []).map((c) => CATEGORIES[c]?.[0] || '').join(' ');
         return (
           String(m.name || '').toLowerCase().includes(q) ||
+          String(m.streamer_name || '').toLowerCase().includes(q) ||
           String(m.kick || '').toLowerCase().includes(q) ||
           String(m.x_handle || '').toLowerCase().includes(q) ||
           String(m.discord || '').toLowerCase().includes(q) ||
@@ -240,6 +250,11 @@ export function ModsTab({ profile, onToast }) {
             <AdminBanner mod={m} />
             <AdminAvatar mod={m} />
             <h3>{m.name}</h3>
+            {m.streamer_name ? (
+              <small style={{ display: 'block', padding: '0 8px 4px', color: '#ffc857', fontWeight: 700 }}>
+                🎙️ مود عند: {m.streamer_name}
+              </small>
+            ) : null}
             <div className="adm-tags">
               {(m.categories || []).length ? (
                 m.categories.map((c) => <span key={c}>{CATEGORIES[c]?.[0]}</span>)
@@ -282,6 +297,15 @@ export function ModsTab({ profile, onToast }) {
                 <input
                   value={draft.name}
                   onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                />
+              </label>
+              <label>
+                مود عند أي ستريمر؟ (اختياري)
+                <input
+                  value={draft.streamer_name || ''}
+                  maxLength={60}
+                  placeholder="مثال: HSG أو اسم الستريمر"
+                  onChange={(e) => setDraft({ ...draft, streamer_name: e.target.value })}
                 />
               </label>
               <label>
