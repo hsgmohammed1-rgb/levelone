@@ -783,7 +783,7 @@ export function ModRequestModal({ mods, onApplied, onViewMod, onClose }) {
               value={val}
               maxLength={k === 'streamer_name' ? 60 : 32}
               dir={k === 'name' || k === 'streamer_name' ? 'rtl' : 'ltr'}
-              placeholder={k === 'streamer_name' ? 'مثال: HSG أو اسم الستريمر' : undefined}
+              placeholder={k === 'streamer_name' ? 'مثال: IABS أو اسم الستريمر' : undefined}
               onChange={(e) => setter(e.target.value)}
             />
           </span>

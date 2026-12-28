@@ -304,7 +304,7 @@ export function ModsTab({ profile, onToast }) {
                 <input
                   value={draft.streamer_name || ''}
                   maxLength={60}
-                  placeholder="مثال: HSG أو اسم الستريمر"
+                  placeholder="مثال: IABS أو اسم الستريمر"
                   onChange={(e) => setDraft({ ...draft, streamer_name: e.target.value })}
                 />
               </label>
