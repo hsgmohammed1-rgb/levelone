@@ -15,6 +15,7 @@ export function AccountsTab({ profile, onToast }) {
   const [roleLabel, setRoleLabel] = useState('🛡️ مسؤول المودات والطلبات والمشرفين');
   const [isSuper, setIsSuper] = useState(false);
   const [selectedSections, setSelectedSections] = useState(['mods', 'req', 'ord', 'acc']);
+  const [createErr, setCreateErr] = useState('');
 
   // Edit modal state
   const [editing, setEditing] = useState(null);
@@ -65,16 +66,30 @@ export function AccountsTab({ profile, onToast }) {
   const createStaffAccount = async () => {
     const cleanEmail = email.trim().toLowerCase();
     const cleanName = displayName.trim();
-    if (!cleanEmail || password.length < 8 || !cleanName) {
-      onToast('أدخل الإيميل، الاسم، وكلمة مرور 8 أحرف على الأقل');
+    setCreateErr('');
+
+    if (!cleanName || !/^\S+@\S+\.\S+$/.test(cleanEmail) || password.length < 8) {
+      const msg = 'أدخل الاسم، وبريداً إلكترونياً صحيحاً وجديداً، وكلمة مرور 8 أحرف على الأقل';
+      setCreateErr(msg);
+      onToast(msg);
       return;
     }
+
+    if (accounts.some((a) => String(a.email || '').toLowerCase() === cleanEmail)) {
+      const msg = `البريد «${cleanEmail}» مسجّل من قبل لحساب آخر — اكتب بريداً جديداً للمشرف (مثل staff@levelone.gg)`;
+      setCreateErr(msg);
+      onToast(msg);
+      return;
+    }
+
     const finalSections = isSuper
       ? ADMIN_SECTIONS.map((s) => s.key)
       : selectedSections.filter((k) => profile.is_super_admin || (k !== 'acc' && k !== 'ctl'));
 
     if (!isSuper && !finalSections.length) {
-      onToast('اختر قسماً واحداً على الأقل لهذا الحساب');
+      const msg = 'اختر قسماً واحداً على الأقل لهذا الحساب';
+      setCreateErr(msg);
+      onToast(msg);
       return;
     }
 
@@ -97,6 +112,7 @@ export function AccountsTab({ profile, onToast }) {
         setEmail('');
         setPassword('');
         setDisplayName('');
+        setCreateErr('');
         await loadAccounts();
         onToast('تم إنشاء الحساب الإداري بصلاحياته المحددة ✓');
         return;
@@ -109,8 +125,15 @@ export function AccountsTab({ profile, onToast }) {
         options: { data: { display_name: cleanName } },
       });
 
-      if (suErr || !suData?.user?.id) {
-        throw new Error(fnData?.error || suErr?.message || 'تعذر إنشاء الحساب');
+      if (suErr) {
+        if (/already registered/i.test(suErr.message || '')) {
+          throw new Error(`البريد «${cleanEmail}» مسجّل مسبقاً في نظام الدخول — استخدم بريداً آخر`);
+        }
+        throw new Error(fnData?.error || suErr.message || 'تعذر إنشاء الحساب');
+      }
+
+      if (!suData?.user?.id || (Array.isArray(suData.user.identities) && suData.user.identities.length === 0)) {
+        throw new Error(`البريد «${cleanEmail}» مسجّل من قبل — اكتب بريداً جديداً للمشرف`);
       }
 
       const { error: insErr } = await supabase.from('admin_users').insert({
@@ -123,20 +146,40 @@ export function AccountsTab({ profile, onToast }) {
         is_active: true,
       });
 
-      if (insErr) throw insErr;
+      if (insErr) {
+        if (insErr.code === '23505' || /admin_users_email_key|duplicate key/i.test(insErr.message || '')) {
+          throw new Error(`البريد «${cleanEmail}» مستخدم لحساب إداري آخر — استخدم بريداً جديداً`);
+        }
+        throw insErr;
+      }
+
+      // Auto-confirm email in auth.users so the new supervisor can log in immediately without email link
+      let confirmed = Boolean(suData.session);
+      if (!confirmed) {
+        const { data: confRes, error: confErr } = await supabase.rpc('confirm_staff_user_by_admin', {
+          p_user_id: suData.user.id,
+        });
+        if (!confErr && confRes?.confirmed) confirmed = true;
+      }
 
       await recordAuditLog(profile, 'إنشاء حساب إداري', { email: cleanEmail, sections: finalSections });
       setEmail('');
       setPassword('');
       setDisplayName('');
+      setCreateErr('');
       await loadAccounts();
       onToast(
-        suData.session
-          ? 'تم إنشاء الحساب وتفعيله بنجاح ✓'
-          : 'تم إنشاء الحساب ✓ (تأكد من تعطيل Email Confirmation أو تأكيده من Supabase)'
+        confirmed
+          ? 'تم إنشاء الحساب وتفعيله للدخول الفوري بنجاح ✓'
+          : 'تم إنشاء الحساب ✓ (فعّل Confirm User من Supabase أو شغّل SQL لتأكيده تلقائياً)'
       );
     } catch (err) {
-      onToast(err?.message || 'فشل إنشاء الحساب');
+      const raw = String(err?.message || '');
+      const friendly = /duplicate key|admin_users_email_key|already registered/i.test(raw)
+        ? `البريد «${cleanEmail}» مسجّل من قبل — استخدم بريداً جديداً مختلفاً عن ${profile.email}`
+        : raw || 'فشل إنشاء الحساب';
+      setCreateErr(friendly);
+      onToast(friendly);
     } finally {
       setBusy(false);
     }
@@ -222,8 +265,15 @@ export function AccountsTab({ profile, onToast }) {
         body: { action: 'delete', user_id: acc.user_id },
       });
       if (fnErr) {
-        const { error } = await supabase.from('admin_users').delete().eq('user_id', acc.user_id);
-        if (error) throw error;
+        const { error: rpcErr } = await supabase.rpc('delete_staff_user_by_admin', {
+          p_user_id: acc.user_id,
+        });
+        if (rpcErr?.code === 'PGRST202') {
+          const { error } = await supabase.from('admin_users').delete().eq('user_id', acc.user_id);
+          if (error) throw error;
+        } else if (rpcErr) {
+          throw rpcErr;
+        }
       }
       await recordAuditLog(profile, 'حذف حساب إداري', { email: acc.email });
       await loadAccounts();
@@ -257,17 +307,42 @@ export function AccountsTab({ profile, onToast }) {
           <div>
             <label>
               الاسم الظاهر
-              <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="مثال: مشرف المودات" />
+              <input
+                name="staff_display_name"
+                autoComplete="off"
+                value={displayName}
+                onChange={(e) => setDisplayName(e.target.value)}
+                placeholder="مثال: REEM"
+              />
             </label>
             <label>
-              البريد الإلكتروني
-              <input type="email" dir="ltr" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="staff@levelone.gg" />
+              البريد الإلكتروني (يجب أن يكون بريداً جديداً للمشرف)
+              <input
+                type="email"
+                name="new_staff_email"
+                autoComplete="off"
+                dir="ltr"
+                value={email}
+                onChange={(e) => {
+                  setCreateErr('');
+                  setEmail(e.target.value);
+                }}
+                placeholder="reem@levelone.gg"
+              />
             </label>
           </div>
           <div>
             <label>
               كلمة المرور (8 أحرف+)
-              <input type="password" dir="ltr" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" />
+              <input
+                type="password"
+                name="new_staff_password"
+                autoComplete="new-password"
+                dir="ltr"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="••••••••"
+              />
             </label>
             <label>
               مسمى الدور
@@ -334,6 +409,12 @@ export function AccountsTab({ profile, onToast }) {
             );
           })}
         </div>
+
+        {createErr ? (
+          <div className="adm-user-reason" style={{ marginTop: 12 }}>
+            ⚠️ {createErr}
+          </div>
+        ) : null}
 
         <div className="adm-row" style={{ justifyContent: 'start', marginTop: 14 }}>
           <button type="button" className="gold" disabled={busy} onClick={createStaffAccount}>

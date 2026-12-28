@@ -2019,6 +2019,71 @@ begin
 end;
 $$;
 
+-- N4. Staff Auth Confirmation & Clean Deletion Helpers (requires 'acc')
+create or replace function public.confirm_staff_user_by_admin(p_user_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, auth
+as $$
+declare
+  v_is_super boolean := false;
+begin
+  if not public.has_admin_section(auth.uid(), 'acc') then
+    raise exception 'forbidden';
+  end if;
+
+  select is_super_admin into v_is_super from public.admin_users where user_id = p_user_id;
+  if not found then
+    return jsonb_build_object('ok', false, 'confirmed', false);
+  end if;
+
+  if v_is_super and not public.is_super_admin(auth.uid()) then
+    raise exception 'forbidden';
+  end if;
+
+  begin
+    update auth.users
+    set email_confirmed_at = coalesce(email_confirmed_at, now()),
+        updated_at = now()
+    where id = p_user_id;
+    return jsonb_build_object('ok', true, 'confirmed', true);
+  exception when insufficient_privilege then
+    return jsonb_build_object('ok', true, 'confirmed', false);
+  end;
+end;
+$$;
+
+create or replace function public.delete_staff_user_by_admin(p_user_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public, auth
+as $$
+declare
+  v_is_super boolean := false;
+begin
+  if p_user_id = auth.uid() then
+    raise exception 'cannot_delete_self';
+  end if;
+  if not public.has_admin_section(auth.uid(), 'acc') then
+    raise exception 'forbidden';
+  end if;
+
+  select is_super_admin into v_is_super from public.admin_users where user_id = p_user_id;
+  if v_is_super and not public.is_super_admin(auth.uid()) then
+    raise exception 'forbidden';
+  end if;
+
+  delete from public.admin_users where user_id = p_user_id;
+  begin
+    delete from auth.users where id = p_user_id;
+  exception when insufficient_privilege then
+    null;
+  end;
+end;
+$$;
+
 -- N. User Accounts & Network/IP Banning (requires 'usr')
 create or replace function public.get_admin_user_accounts()
 returns jsonb
@@ -2402,6 +2467,12 @@ grant execute on function public.save_category_mod_order(int, int[]) to authenti
 
 revoke all on function public.save_global_mod_order(int[]) from public;
 grant execute on function public.save_global_mod_order(int[]) to authenticated;
+
+revoke all on function public.confirm_staff_user_by_admin(uuid) from public;
+grant execute on function public.confirm_staff_user_by_admin(uuid) to authenticated;
+
+revoke all on function public.delete_staff_user_by_admin(uuid) from public;
+grant execute on function public.delete_staff_user_by_admin(uuid) to authenticated;
 
 -- Reload PostgREST schema cache immediately
 notify pgrst, 'reload schema';
