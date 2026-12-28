@@ -12,9 +12,9 @@ export function AccountsTab({ profile, onToast }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
-  const [roleLabel, setRoleLabel] = useState('🎧 دعم فني');
+  const [roleLabel, setRoleLabel] = useState('🛡️ مسؤول المودات والطلبات والمشرفين');
   const [isSuper, setIsSuper] = useState(false);
-  const [selectedSections, setSelectedSections] = useState(['sup', 'msg']);
+  const [selectedSections, setSelectedSections] = useState(['mods', 'req', 'ord', 'acc']);
 
   // Edit modal state
   const [editing, setEditing] = useState(null);
@@ -42,6 +42,13 @@ export function AccountsTab({ profile, onToast }) {
     else setList([...list, key]);
   };
 
+  const selectAllAllowed = (setList) => {
+    const keys = ADMIN_SECTIONS.map((s) => s.key).filter(
+      (k) => profile.is_super_admin || (k !== 'acc' && k !== 'ctl')
+    );
+    setList(keys);
+  };
+
   const applyPreset = (preset) => {
     setRoleLabel(preset.label);
     if (preset.id === 'super' && profile.is_super_admin) {
@@ -49,7 +56,9 @@ export function AccountsTab({ profile, onToast }) {
       setSelectedSections(ADMIN_SECTIONS.map((s) => s.key));
     } else {
       setIsSuper(false);
-      setSelectedSections(preset.sections);
+      setSelectedSections(
+        preset.sections.filter((k) => profile.is_super_admin || (k !== 'acc' && k !== 'ctl'))
+      );
     }
   };
 
@@ -60,14 +69,17 @@ export function AccountsTab({ profile, onToast }) {
       onToast('أدخل الإيميل، الاسم، وكلمة مرور 8 أحرف على الأقل');
       return;
     }
-    if (!isSuper && !selectedSections.length) {
+    const finalSections = isSuper
+      ? ADMIN_SECTIONS.map((s) => s.key)
+      : selectedSections.filter((k) => profile.is_super_admin || (k !== 'acc' && k !== 'ctl'));
+
+    if (!isSuper && !finalSections.length) {
       onToast('اختر قسماً واحداً على الأقل لهذا الحساب');
       return;
     }
 
     setBusy(true);
     try {
-      // 1. Try Edge Function first (creates confirmed user cleanly via Service Role)
       const { data: fnData, error: fnErr } = await supabase.functions.invoke('manage-admin-user', {
         body: {
           action: 'create',
@@ -76,12 +88,12 @@ export function AccountsTab({ profile, onToast }) {
           display_name: cleanName,
           role_label: roleLabel.trim() || 'مشرف',
           is_super_admin: isSuper && profile.is_super_admin,
-          allowed_sections: isSuper ? ADMIN_SECTIONS.map((s) => s.key) : selectedSections,
+          allowed_sections: finalSections,
         },
       });
 
       if (!fnErr && fnData?.ok) {
-        await recordAuditLog(profile, 'إنشاء حساب إداري', { email: cleanEmail, sections: selectedSections });
+        await recordAuditLog(profile, 'إنشاء حساب إداري', { email: cleanEmail, sections: finalSections });
         setEmail('');
         setPassword('');
         setDisplayName('');
@@ -90,7 +102,6 @@ export function AccountsTab({ profile, onToast }) {
         return;
       }
 
-      // 2. Fallback: non-persisting signUp + admin_users insert (works if Edge Function isn't deployed yet)
       const tempClient = createEphemeralSupabaseClient();
       const { data: suData, error: suErr } = await tempClient.auth.signUp({
         email: cleanEmail,
@@ -108,13 +119,13 @@ export function AccountsTab({ profile, onToast }) {
         display_name: cleanName,
         role_label: roleLabel.trim() || 'مشرف',
         is_super_admin: isSuper && profile.is_super_admin,
-        allowed_sections: isSuper ? ADMIN_SECTIONS.map((s) => s.key) : selectedSections,
+        allowed_sections: finalSections,
         is_active: true,
       });
 
       if (insErr) throw insErr;
 
-      await recordAuditLog(profile, 'إنشاء حساب إداري', { email: cleanEmail, sections: selectedSections });
+      await recordAuditLog(profile, 'إنشاء حساب إداري', { email: cleanEmail, sections: finalSections });
       setEmail('');
       setPassword('');
       setDisplayName('');
@@ -133,31 +144,61 @@ export function AccountsTab({ profile, onToast }) {
 
   const saveEdit = async () => {
     if (!editing) return;
+    if (!profile.is_super_admin && (editing.is_super_admin || editing.user_id === profile.user_id)) {
+      onToast('لا تملك صلاحية تعديل هذا الحساب');
+      return;
+    }
+    const nextSections =
+      editing.is_super_admin && profile.is_super_admin
+        ? ADMIN_SECTIONS.map((s) => s.key)
+        : (editing.allowed_sections || []).filter(
+            (k) => profile.is_super_admin || (k !== 'acc' && k !== 'ctl')
+          );
+
+    if (!editing.is_super_admin && !nextSections.length) {
+      onToast('حدد قسماً واحداً على الأقل للمشرف');
+      return;
+    }
+
     setBusy(true);
     try {
-      const { error } = await supabase
-        .from('admin_users')
-        .update({
+      const { data: fnData, error: fnErr } = await supabase.functions.invoke('manage-admin-user', {
+        body: {
+          action: 'update',
+          user_id: editing.user_id,
           display_name: editing.display_name.trim(),
           role_label: editing.role_label.trim() || 'مشرف',
           is_super_admin: Boolean(editing.is_super_admin && profile.is_super_admin),
-          allowed_sections: editing.is_super_admin
-            ? ADMIN_SECTIONS.map((s) => s.key)
-            : editing.allowed_sections,
+          allowed_sections: nextSections,
           is_active: Boolean(editing.is_active),
-          updated_at: new Date().toISOString(),
-        })
-        .eq('user_id', editing.user_id);
+          ...(editing.newPassword && editing.newPassword.length >= 8 ? { password: editing.newPassword } : {}),
+        },
+      });
 
-      if (error) throw error;
-      await recordAuditLog(profile, 'تعديل صلاحيات حساب', {
+      if (fnErr || !fnData?.ok) {
+        const { error } = await supabase
+          .from('admin_users')
+          .update({
+            display_name: editing.display_name.trim(),
+            role_label: editing.role_label.trim() || 'مشرف',
+            is_super_admin: Boolean(editing.is_super_admin && profile.is_super_admin),
+            allowed_sections: nextSections,
+            is_active: Boolean(editing.is_active),
+            updated_at: new Date().toISOString(),
+          })
+          .eq('user_id', editing.user_id);
+
+        if (error) throw error;
+      }
+
+      await recordAuditLog(profile, 'تعديل صلاحيات مشرف', {
         email: editing.email,
-        sections: editing.allowed_sections,
+        sections: nextSections,
         active: editing.is_active,
       });
       setEditing(null);
       await loadAccounts();
-      onToast('تم تحديث الصلاحيات ✓');
+      onToast('تم تحديث حساب المشرف وصلاحياته ✓');
     } catch (err) {
       onToast(err?.message || 'تعذر التحديث');
     } finally {
@@ -170,6 +211,10 @@ export function AccountsTab({ profile, onToast }) {
       onToast('ما تقدر تحذف حسابك الحالي');
       return;
     }
+    if (!profile.is_super_admin && acc.is_super_admin) {
+      onToast('لا يمكنك حذف حساب مدير عام');
+      return;
+    }
     if (!window.confirm(`حذف حساب ${acc.display_name} (${acc.email}) نهائياً؟`)) return;
     setBusy(true);
     try {
@@ -177,13 +222,14 @@ export function AccountsTab({ profile, onToast }) {
         body: { action: 'delete', user_id: acc.user_id },
       });
       if (fnErr) {
-        await supabase.from('admin_users').delete().eq('user_id', acc.user_id);
+        const { error } = await supabase.from('admin_users').delete().eq('user_id', acc.user_id);
+        if (error) throw error;
       }
       await recordAuditLog(profile, 'حذف حساب إداري', { email: acc.email });
       await loadAccounts();
       onToast('تم حذف الحساب ✓');
-    } catch {
-      onToast('تعذر حذف الحساب');
+    } catch (err) {
+      onToast(err?.message || 'تعذر حذف الحساب');
     } finally {
       setBusy(false);
     }
@@ -194,9 +240,9 @@ export function AccountsTab({ profile, onToast }) {
   return (
     <div>
       <section className="adm-c">
-        <h2>➕ إنشاء حساب إداري بصلاحيات معزولة</h2>
+        <h2>➕ إنشاء حساب مشرف وتحديد أقسامه بدقة</h2>
         <p style={{ fontSize: 13, color: '#b8afd0', marginBottom: 10 }}>
-          كل إداري يشوف <b>فقط</b> الأقسام المحددة له، وقاعدة البيانات تمنع وصوله لأي قسم ثاني حتى عبر الـ API.
+          حدد فقط الأقسام اللي تبين لهذا الحساب — باقي الأقسام تكون مخفية ومقفولة تماماً من قاعدة البيانات.
         </p>
 
         <div className="adm-chips">
@@ -211,7 +257,7 @@ export function AccountsTab({ profile, onToast }) {
           <div>
             <label>
               الاسم الظاهر
-              <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="مثال: دعم ١" />
+              <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="مثال: مشرف المودات" />
             </label>
             <label>
               البريد الإلكتروني
@@ -244,20 +290,43 @@ export function AccountsTab({ profile, onToast }) {
           </label>
         ) : null}
 
-        <label style={{ marginTop: 12 }}>الأقسام المسموح له بالوصول إليها:</label>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
+          <label style={{ marginTop: 0 }}>
+            الأقسام المسموح له بالوصول إليها (
+            {isSuper ? ADMIN_SECTIONS.length : selectedSections.length}/{ADMIN_SECTIONS.length}):
+          </label>
+          {!isSuper ? (
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button type="button" className="ch" onClick={() => selectAllAllowed(setSelectedSections)}>
+                ☑️ تحديد المتاح
+              </button>
+              <button type="button" className="ch" onClick={() => setSelectedSections([])}>
+                🧹 مسح الكل
+              </button>
+            </div>
+          ) : null}
+        </div>
+
         <div className="adm-perm-grid">
           {ADMIN_SECTIONS.map((s) => {
             const on = isSuper || selectedSections.includes(s.key);
+            const lockedForCaller = !profile.is_super_admin && (s.key === 'acc' || s.key === 'ctl');
             return (
-              <label key={s.key} className={`adm-perm-item ${on ? 'on' : ''}`}>
+              <label
+                key={s.key}
+                className={`adm-perm-item ${on ? 'on' : ''}`}
+                style={{ opacity: lockedForCaller ? 0.5 : 1 }}
+              >
                 <input
                   type="checkbox"
-                  disabled={isSuper}
+                  disabled={isSuper || lockedForCaller}
                   checked={on}
                   onChange={() => toggleSection(selectedSections, setSelectedSections, s.key)}
                 />
                 <span>
-                  <b>{s.label}</b>
+                  <b>
+                    {s.label} {lockedForCaller ? '🔒' : ''}
+                  </b>
                   <br />
                   <small style={{ color: '#a99fc0', fontWeight: 500 }}>{s.desc}</small>
                 </span>
@@ -274,41 +343,59 @@ export function AccountsTab({ profile, onToast }) {
       </section>
 
       <div className="adm-g">
-        {accounts.map((acc) => (
-          <section className="adm-c" key={acc.user_id} style={{ opacity: acc.is_active ? 1 : 0.55 }}>
-            <h2>{acc.display_name}</h2>
-            <span className="adm-live">{acc.is_super_admin ? '👑 مدير عام' : acc.role_label}</span>
-            <p dir="ltr" style={{ fontSize: 12, color: '#b8afd0', marginTop: 8 }}>
-              {acc.email} {!acc.is_active ? '· (معطّل)' : ''}
-            </p>
-            <p style={{ fontSize: 12, marginTop: 8, color: '#e3dcff' }}>
-              {(acc.is_super_admin ? ADMIN_SECTIONS.map((s) => s.key) : acc.allowed_sections || [])
-                .map((k) => ADMIN_SECTIONS.find((s) => s.key === k)?.label || k)
-                .join(' · ') || 'بدون أقسام'}
-            </p>
-            <div className="adm-row">
-              <button
-                type="button"
-                className="gold"
-                onClick={() => setEditing({ ...acc, allowed_sections: [...(acc.allowed_sections || [])] })}
-              >
-                ✏️ تعديل الصلاحيات
-              </button>
-              {acc.user_id !== profile.user_id ? (
-                <button type="button" className="red" disabled={busy} onClick={() => deleteAccount(acc)}>
-                  🗑️ حذف
-                </button>
-              ) : null}
-            </div>
-          </section>
-        ))}
+        {accounts.map((acc) => {
+          const canModify =
+            profile.is_super_admin || (!acc.is_super_admin && acc.user_id !== profile.user_id);
+          return (
+            <section className="adm-c" key={acc.user_id} style={{ opacity: acc.is_active ? 1 : 0.55 }}>
+              <h2>{acc.display_name}</h2>
+              <span className="adm-live">{acc.is_super_admin ? '👑 مدير عام' : acc.role_label}</span>
+              <p dir="ltr" style={{ fontSize: 12, color: '#b8afd0', marginTop: 8 }}>
+                {acc.email} {!acc.is_active ? '· (معطّل)' : ''}
+              </p>
+              <p style={{ fontSize: 12, marginTop: 8, color: '#e3dcff' }}>
+                {(acc.is_super_admin ? ADMIN_SECTIONS.map((s) => s.key) : acc.allowed_sections || [])
+                  .map((k) => ADMIN_SECTIONS.find((s) => s.key === k)?.label || k)
+                  .join(' · ') || 'بدون أقسام'}
+              </p>
+              <div className="adm-row">
+                {canModify ? (
+                  <>
+                    <button
+                      type="button"
+                      className="gold"
+                      onClick={() =>
+                        setEditing({
+                          ...acc,
+                          allowed_sections: [...(acc.allowed_sections || [])],
+                          newPassword: '',
+                        })
+                      }
+                    >
+                      ✏️ تعديل المشرف والصلاحيات
+                    </button>
+                    {acc.user_id !== profile.user_id ? (
+                      <button type="button" className="red" disabled={busy} onClick={() => deleteAccount(acc)}>
+                        🗑️ حذف
+                      </button>
+                    ) : null}
+                  </>
+                ) : (
+                  <span style={{ fontSize: 12, color: '#a99fc0', padding: '6px 0' }}>
+                    {acc.user_id === profile.user_id ? '👤 حسابك الحالي' : '🔒 حساب مدير عام (محمي)'}
+                  </span>
+                )}
+              </div>
+            </section>
+          );
+        })}
       </div>
 
       {editing ? (
         <div className="adm-sh">
           <div className="adm-mc" style={{ '--m': '#ffc857' }}>
             <div className="adm-pad" style={{ paddingTop: 18 }}>
-              <h2>تعديل صلاحيات: {editing.email}</h2>
+              <h2>تعديل المشرف: {editing.email}</h2>
               <label>
                 الاسم
                 <input
@@ -321,6 +408,16 @@ export function AccountsTab({ profile, onToast }) {
                 <input
                   value={editing.role_label}
                   onChange={(e) => setEditing({ ...editing, role_label: e.target.value })}
+                />
+              </label>
+              <label>
+                تعيين كلمة مرور جديدة (اختياري — يتطلب تفعيل Edge Function)
+                <input
+                  type="password"
+                  dir="ltr"
+                  placeholder="اتركه فارغاً للإبقاء على الحالية"
+                  value={editing.newPassword || ''}
+                  onChange={(e) => setEditing({ ...editing, newPassword: e.target.value })}
                 />
               </label>
               <label className="adm-perm-item" style={{ marginTop: 10 }}>
@@ -355,11 +452,16 @@ export function AccountsTab({ profile, onToast }) {
               <div className="adm-perm-grid">
                 {ADMIN_SECTIONS.map((s) => {
                   const on = editing.is_super_admin || (editing.allowed_sections || []).includes(s.key);
+                  const lockedForCaller = !profile.is_super_admin && (s.key === 'acc' || s.key === 'ctl');
                   return (
-                    <label key={s.key} className={`adm-perm-item ${on ? 'on' : ''}`}>
+                    <label
+                      key={s.key}
+                      className={`adm-perm-item ${on ? 'on' : ''}`}
+                      style={{ opacity: lockedForCaller ? 0.5 : 1 }}
+                    >
                       <input
                         type="checkbox"
-                        disabled={editing.is_super_admin}
+                        disabled={editing.is_super_admin || lockedForCaller}
                         checked={on}
                         onChange={() =>
                           toggleSection(
@@ -369,7 +471,9 @@ export function AccountsTab({ profile, onToast }) {
                           )
                         }
                       />
-                      <span>{s.label}</span>
+                      <span>
+                        {s.label} {lockedForCaller ? '🔒' : ''}
+                      </span>
                     </label>
                   );
                 })}

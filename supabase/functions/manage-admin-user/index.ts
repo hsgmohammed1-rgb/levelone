@@ -6,7 +6,7 @@ const corsHeaders = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
 
-const ALL_SECTIONS = ['home', 'res', 'mods', 'req', 'sup', 'vot', 'str', 'win', 'msg', 'usr', 'acc', 'log', 'ctl'];
+const ALL_SECTIONS = ['home', 'res', 'mods', 'ord', 'req', 'sup', 'vot', 'str', 'win', 'msg', 'usr', 'acc', 'log', 'ctl'];
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
@@ -128,6 +128,26 @@ Deno.serve(async (req) => {
         });
       }
 
+      const { data: targetRow } = await adminClient
+        .from('admin_users')
+        .select('user_id, is_super_admin')
+        .eq('user_id', targetId)
+        .maybeSingle();
+
+      if (!targetRow) {
+        return new Response(JSON.stringify({ error: 'Target account not found' }), {
+          status: 404,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+
+      if (!callerProfile.is_super_admin && (targetRow.is_super_admin || targetId === callerData.user.id)) {
+        return new Response(JSON.stringify({ error: 'Only Super Admin can edit Super Admin or own acc permissions' }), {
+          status: 403,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+
       const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
       if (typeof body.display_name === 'string') updates.display_name = body.display_name.trim().slice(0, 40);
       if (typeof body.role_label === 'string') updates.role_label = body.role_label.trim().slice(0, 40);
@@ -168,6 +188,19 @@ Deno.serve(async (req) => {
       if (!targetId || targetId === callerData.user.id) {
         return new Response(JSON.stringify({ error: 'Cannot delete self or invalid id' }), {
           status: 400,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+
+      const { data: targetRow } = await adminClient
+        .from('admin_users')
+        .select('user_id, is_super_admin')
+        .eq('user_id', targetId)
+        .maybeSingle();
+
+      if (!callerProfile.is_super_admin && targetRow?.is_super_admin) {
+        return new Response(JSON.stringify({ error: 'Only Super Admin can delete a Super Admin' }), {
+          status: 403,
           headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         });
       }

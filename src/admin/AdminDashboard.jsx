@@ -6,6 +6,7 @@ import { ControlsTab } from './tabs/ControlsTab';
 import { LogsTab } from './tabs/LogsTab';
 import { MessagesTab } from './tabs/MessagesTab';
 import { ModsTab } from './tabs/ModsTab';
+import { OrderTab } from './tabs/OrderTab';
 import { OverviewTab } from './tabs/OverviewTab';
 import { RequestsTab } from './tabs/RequestsTab';
 import { ResultsTab, WinnersTab } from './tabs/ResultsAndWinnersTabs';
@@ -94,6 +95,9 @@ export function AdminDashboard({ profile, onLogout }) {
           {activeTab === 'res' && allowedKeys.includes('res') ? <ResultsTab /> : null}
           {activeTab === 'mods' && allowedKeys.includes('mods') ? (
             <ModsTab profile={profile} onToast={showToast} />
+          ) : null}
+          {activeTab === 'ord' && allowedKeys.includes('ord') ? (
+            <OrderTab profile={profile} onToast={showToast} />
           ) : null}
           {activeTab === 'req' && allowedKeys.includes('req') ? (
             <RequestsTab profile={profile} onToast={showToast} />

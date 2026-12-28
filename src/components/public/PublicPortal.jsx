@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { CATEGORIES, DEFAULT_END_AT } from '../../lib/constants';
+import { CATEGORIES, DEFAULT_END_AT, sortModsForCategory } from '../../lib/constants';
 import { getActiveModRequestId } from '../../lib/kickMonitor';
 import {
   clearStoredVoterAuth,
@@ -324,13 +324,26 @@ export function PublicPortal() {
 
     try {
       // Preload mods & settings when gate is allowed (even before entering), so CurtainWipe opens directly onto rendered cards!
-      const [{ data: modsData }, { data: settingsData }] = await Promise.all([
-        supabase
+      const fetchVisibleMods = async () => {
+        const res = await supabase
           .from('mods')
-          .select('id, name, slug, color, kick, x_handle, discord, avatar_source, img_url, banner_url, categories, is_hidden, sort_order')
+          .select('id, name, slug, color, kick, x_handle, discord, avatar_source, img_url, banner_url, categories, is_hidden, sort_order, category_orders')
           .eq('is_hidden', false)
           .order('sort_order', { ascending: true })
-          .order('id', { ascending: true }),
+          .order('id', { ascending: true });
+        if (res.error) {
+          return supabase
+            .from('mods')
+            .select('id, name, slug, color, kick, x_handle, discord, avatar_source, img_url, banner_url, categories, is_hidden, sort_order')
+            .eq('is_hidden', false)
+            .order('sort_order', { ascending: true })
+            .order('id', { ascending: true });
+        }
+        return res;
+      };
+
+      const [{ data: modsData }, { data: settingsData }] = await Promise.all([
+        fetchVisibleMods(),
         supabase.from('app_settings').select('voting_open, end_at, results_published, event_title').eq('id', 1).maybeSingle(),
       ]);
 
@@ -772,7 +785,10 @@ export function PublicPortal() {
     setProfileSlug('');
   };
 
-  const categoryMods = mods.filter((m) => !m.is_hidden && (m.categories || []).includes(catIdx));
+  const categoryMods = sortModsForCategory(
+    mods.filter((m) => !m.is_hidden && (m.categories || []).includes(catIdx)),
+    catIdx
+  );
   const elevatedCanvas = Boolean(thanksData || (showReveal && isOver));
 
   if (accessBlock) {

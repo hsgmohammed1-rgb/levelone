@@ -89,9 +89,12 @@ create table if not exists public.mods (
   categories int[] not null default '{}',
   is_hidden boolean not null default false,
   sort_order int not null default 0,
+  category_orders jsonb not null default '{}',
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+alter table public.mods add column if not exists category_orders jsonb not null default '{}';
 
 -- 4. Voter Accounts / Sessions (Cross-device account + security + IP tracking)
 create table if not exists public.voter_sessions (
@@ -313,20 +316,50 @@ create policy "ctl_update_settings" on public.app_settings
   using (public.has_admin_section(auth.uid(), 'ctl'))
   with check (public.has_admin_section(auth.uid(), 'ctl'));
 
--- admin_users policies (strict isolation!)
+-- admin_users policies (strict isolation + protected Super Admin tier!)
 create policy "admin_read_self_or_acc" on public.admin_users
   for select to authenticated
   using (user_id = auth.uid() or public.has_admin_section(auth.uid(), 'acc'));
 create policy "acc_insert_admin_users" on public.admin_users
   for insert to authenticated
-  with check (public.has_admin_section(auth.uid(), 'acc'));
+  with check (
+    public.is_super_admin(auth.uid())
+    or (
+      public.has_admin_section(auth.uid(), 'acc')
+      and is_super_admin = false
+      and not ('ctl' = any(allowed_sections))
+      and not ('acc' = any(allowed_sections))
+    )
+  );
 create policy "acc_update_admin_users" on public.admin_users
   for update to authenticated
-  using (public.has_admin_section(auth.uid(), 'acc'))
-  with check (public.has_admin_section(auth.uid(), 'acc'));
+  using (
+    public.is_super_admin(auth.uid())
+    or (
+      public.has_admin_section(auth.uid(), 'acc')
+      and is_super_admin = false
+      and user_id <> auth.uid()
+    )
+  )
+  with check (
+    public.is_super_admin(auth.uid())
+    or (
+      public.has_admin_section(auth.uid(), 'acc')
+      and is_super_admin = false
+      and user_id <> auth.uid()
+      and not ('ctl' = any(allowed_sections))
+      and not ('acc' = any(allowed_sections))
+    )
+  );
 create policy "acc_delete_admin_users" on public.admin_users
   for delete to authenticated
-  using (public.has_admin_section(auth.uid(), 'acc') and user_id <> auth.uid());
+  using (
+    user_id <> auth.uid()
+    and (
+      public.is_super_admin(auth.uid())
+      or (public.has_admin_section(auth.uid(), 'acc') and is_super_admin = false)
+    )
+  );
 
 -- IP Extraction & Ban Helpers (Real network IP from Supabase proxy headers)
 create or replace function public.get_client_ip()
@@ -464,8 +497,16 @@ create policy "mods_insert" on public.mods
   with check (public.has_admin_section(auth.uid(), 'mods') or public.has_admin_section(auth.uid(), 'req'));
 create policy "mods_update" on public.mods
   for update to authenticated
-  using (public.has_admin_section(auth.uid(), 'mods') or public.has_admin_section(auth.uid(), 'req'))
-  with check (public.has_admin_section(auth.uid(), 'mods') or public.has_admin_section(auth.uid(), 'req'));
+  using (
+    public.has_admin_section(auth.uid(), 'mods')
+    or public.has_admin_section(auth.uid(), 'req')
+    or public.has_admin_section(auth.uid(), 'ord')
+  )
+  with check (
+    public.has_admin_section(auth.uid(), 'mods')
+    or public.has_admin_section(auth.uid(), 'req')
+    or public.has_admin_section(auth.uid(), 'ord')
+  );
 create policy "mods_delete" on public.mods
   for delete to authenticated
   using (public.has_admin_section(auth.uid(), 'mods'));
@@ -1913,6 +1954,71 @@ begin
 end;
 $$;
 
+-- N3. Save Per-Award & Global Mod Ordering (requires 'ord' or 'mods')
+create or replace function public.save_category_mod_order(
+  p_category_id int,
+  p_mod_ids int[]
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_idx int;
+  v_id int;
+begin
+  if not (public.has_admin_section(auth.uid(), 'ord') or public.has_admin_section(auth.uid(), 'mods')) then
+    raise exception 'forbidden';
+  end if;
+  if p_category_id < 0 or p_category_id > 9 then
+    raise exception 'invalid_category';
+  end if;
+
+  if p_mod_ids is not null then
+    for v_idx in 1..coalesce(array_length(p_mod_ids, 1), 0) loop
+      v_id := p_mod_ids[v_idx];
+      update public.mods
+      set category_orders = jsonb_set(coalesce(category_orders, '{}'::jsonb), array[p_category_id::text], to_jsonb(v_idx), true),
+          updated_at = now()
+      where id = v_id;
+    end loop;
+  end if;
+
+  return jsonb_build_object('ok', true);
+end;
+$$;
+
+create or replace function public.save_global_mod_order(
+  p_mod_ids int[]
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_idx int;
+  v_id int;
+begin
+  if not (public.has_admin_section(auth.uid(), 'ord') or public.has_admin_section(auth.uid(), 'mods')) then
+    raise exception 'forbidden';
+  end if;
+
+  if p_mod_ids is not null then
+    for v_idx in 1..coalesce(array_length(p_mod_ids, 1), 0) loop
+      v_id := p_mod_ids[v_idx];
+      update public.mods
+      set sort_order = v_idx,
+          updated_at = now()
+      where id = v_id;
+    end loop;
+  end if;
+
+  return jsonb_build_object('ok', true);
+end;
+$$;
+
 -- N. User Accounts & Network/IP Banning (requires 'usr')
 create or replace function public.get_admin_user_accounts()
 returns jsonb
@@ -2291,6 +2397,12 @@ grant execute on function public.wipe_all_votes() to authenticated;
 revoke all on function public.export_votes_for_ctl() from public;
 grant execute on function public.export_votes_for_ctl() to authenticated;
 
+revoke all on function public.save_category_mod_order(int, int[]) from public;
+grant execute on function public.save_category_mod_order(int, int[]) to authenticated;
+
+revoke all on function public.save_global_mod_order(int[]) from public;
+grant execute on function public.save_global_mod_order(int[]) to authenticated;
+
 -- Reload PostgREST schema cache immediately
 notify pgrst, 'reload schema';
 
@@ -2500,12 +2612,12 @@ select
   'المدير العام',
   '👑 مدير عام',
   true,
-  array['home','res','mods','req','sup','vot','str','win','msg','usr','acc','log','ctl'],
+  array['home','res','mods','ord','req','sup','vot','str','win','msg','usr','acc','log','ctl'],
   true
 from auth.users
 where email = 'admin@levelone.gg'
 on conflict (user_id) do update
 set is_super_admin = true,
-    allowed_sections = array['home','res','mods','req','sup','vot','str','win','msg','usr','acc','log','ctl'],
+    allowed_sections = array['home','res','mods','ord','req','sup','vot','str','win','msg','usr','acc','log','ctl'],
     is_active = true;
 */

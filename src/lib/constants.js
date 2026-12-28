@@ -48,6 +48,7 @@ export const ADMIN_SECTIONS = [
   { key: 'home', label: 'الرئيسية', desc: 'الإحصائيات العامة والنظرة الشاملة', icon: 'M3 11l9-8 9 8M5 10v10h14V10' },
   { key: 'res', label: 'النتائج', desc: 'فرز الأصوات والترتيب المباشر', icon: 'M7 4h10v5a5 5 0 01-10 0zM7 6H3c0 4 2 5 4 5M17 6h4c0 4-2 5-4 5M12 14v5M8 21h8' },
   { key: 'mods', label: 'المرشحين', desc: 'إدارة المودات والصور والبانر والفئات', icon: 'M9 11a4 4 0 100-8 4 4 0 000 8zM2 21c0-4 3-7 7-7s7 3 7 7M17 4a4 4 0 010 7M18 14c2 1 4 3 4 7' },
+  { key: 'ord', label: 'الترتيب', desc: 'تعديل أماكن وترتيب المودات لكل جائزة', icon: 'M4 6h12M4 12h12M4 18h8M17 4v16M14 7l3-3 3 3M14 17l3 3 3-3' },
   { key: 'req', label: 'الطلبات', desc: 'مراجعة طلبات الانضمام والتعديل', icon: 'M3 13l3-9h12l3 9v7H3zM3 13h5l2 3h4l2-3h5' },
   { key: 'sup', label: 'الدعم', desc: 'تذاكر الدعم الفني وحالتها', icon: 'M4 14v-2a8 8 0 0116 0v2M4 14h3v6H4zM17 14h3v6h-3z' },
   { key: 'vot', label: 'المصوتين', desc: 'كشف المصوتين واختياراتهم', icon: 'M5 12l5 5 9-10' },
@@ -62,11 +63,34 @@ export const ADMIN_SECTIONS = [
 
 export const ADMIN_PRESETS = [
   { id: 'super', label: '👑 مدير كامل (كل الأقسام)', sections: ADMIN_SECTIONS.map((s) => s.key) },
+  { id: 'mod_supervisor', label: '🛡️ مسؤول المودات والطلبات والمشرفين', sections: ['mods', 'req', 'ord', 'acc'] },
   { id: 'support', label: '🎧 دعم فني فقط', sections: ['sup', 'msg'] },
   { id: 'requests', label: '📥 مراجع طلبات المودات فقط', sections: ['req', 'mods'] },
   { id: 'viewer', label: '👁️ مشاهد النتائج والفائزين فقط', sections: ['res', 'win'] },
   { id: 'streamers', label: '⭐ مسؤول الستريمرز فقط', sections: ['str'] },
 ];
+
+export function getModCategoryOrder(mod, catIdx) {
+  const map = mod?.category_orders;
+  if (map && typeof map === 'object') {
+    const val = map[catIdx] ?? map[String(catIdx)];
+    if (val !== undefined && val !== null && val !== '') {
+      const n = Number(val);
+      if (Number.isFinite(n)) return n;
+    }
+  }
+  const globalOrder = Number(mod?.sort_order ?? 99999);
+  return Number.isFinite(globalOrder) ? globalOrder : 99999;
+}
+
+export function sortModsForCategory(list, catIdx) {
+  return [...(list || [])].sort(
+    (a, b) =>
+      getModCategoryOrder(a, catIdx) - getModCategoryOrder(b, catIdx) ||
+      Number(a?.sort_order ?? 99999) - Number(b?.sort_order ?? 99999) ||
+      Number(a?.id ?? 0) - Number(b?.id ?? 0)
+  );
+}
 
 export function cleanHandle(v) {
   return String(v || '')
