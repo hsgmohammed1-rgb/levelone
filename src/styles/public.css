@@ -1183,6 +1183,27 @@ h1, h2, h3, button {
   color: #fff;
   transform: translateY(-2px);
 }
+.thrones-cta.is-picked {
+  border-color: #7fff7f88;
+  color: #8dff8d;
+  background: linear-gradient(180deg, #0f2c12dd, #061508dd);
+}
+.pf-throne-actions {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: auto;
+}
+#pf .pf-a button.pf-throne-back {
+  background: #140804 !important;
+  color: #ffe3a8 !important;
+  border: 1.5px solid color-mix(in srgb, var(--m) 65%, transparent) !important;
+}
+#pf .pf-a button.pf-throne-back:hover {
+  background: color-mix(in srgb, var(--m) 18%, #140804) !important;
+  color: #fff !important;
+}
 .pf-throne-bio {
   font-size: 13px;
   color: #ffb985;

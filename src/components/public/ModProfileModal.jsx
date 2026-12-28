@@ -29,15 +29,34 @@ export function ModProfileModal({
 
   const normalizedKey = String(slugKey || '').trim().replace(/\/+$/, '').toLowerCase();
   const throneLeader = findThroneLeaderBySlug(normalizedKey);
-  const mod =
-    throneLeader ||
-    mods.find(
-      (x) =>
-        !x.is_hidden &&
-        (getModSlug(x).toLowerCase() === normalizedKey ||
-          String(x.name).trim().replace(/\s+/g, '_').toLowerCase() === normalizedKey ||
-          String(x.name).trim().toLowerCase() === normalizedKey)
-    );
+  const dbThroneMod = throneLeader
+    ? mods.find(
+        (x) =>
+          !x.is_hidden &&
+          (getModSlug(x).toLowerCase() === throneLeader.slug ||
+            String(x.name || '').trim().toLowerCase() === throneLeader.name.toLowerCase())
+      )
+    : null;
+  const mod = throneLeader
+    ? {
+        ...throneLeader,
+        ...(dbThroneMod || {}),
+        color: throneLeader.color,
+        img_url: dbThroneMod?.img_url || throneLeader.img_url,
+        banner_url: dbThroneMod?.banner_url || throneLeader.banner_url,
+        kick: dbThroneMod?.kick || throneLeader.kick,
+        x_handle: dbThroneMod?.x_handle || throneLeader.x_handle,
+        isThroneLeader: true,
+        roleTitle: throneLeader.roleTitle,
+        bio: throneLeader.bio,
+      }
+    : mods.find(
+        (x) =>
+          !x.is_hidden &&
+          (getModSlug(x).toLowerCase() === normalizedKey ||
+            String(x.name).trim().replace(/\s+/g, '_').toLowerCase() === normalizedKey ||
+            String(x.name).trim().toLowerCase() === normalizedKey)
+      );
 
   useEffect(() => {
     document.documentElement.style.overflow = 'hidden';
@@ -186,20 +205,55 @@ export function ModProfileModal({
           <>
             <h2>👑 العرش الملكي · ما وراء الكواليس</h2>
             <div className="pf-aw">
-              <div className="pf-a throne-honor">
-                <em className="pf-throne-badge">👑 تكريم وراء الكواليس</em>
-                <FlatTrophy catIdx={5} withLogo={false} />
-                <h4>{CATEGORIES[5][0]}</h4>
-                <small>{CATEGORIES[5][1]} — صفحة خاصة مرفوعة لقسم الكواليس فقط</small>
-                <button type="button" className="on" onClick={onClose}>
-                  ← العودة لقسم ورا الكواليس
-                </button>
-              </div>
+              {(() => {
+                const catIdx = 5;
+                const isSelected = picks[catIdx] === mod.name;
+                const isUsed = Boolean(picks[catIdx]) && !isSelected;
+                const canVoteHere = typeof mod.id === 'number';
+                return (
+                  <div
+                    className={`pf-a throne-honor ${isSelected ? 'picked' : ''}`}
+                  >
+                    <em className="pf-throne-badge">
+                      {isSelected ? '✓ اختيارك في ورا الكواليس' : '👑 تكريم وراء الكواليس'}
+                    </em>
+                    <FlatTrophy catIdx={5} withLogo={false} />
+                    <h4>{CATEGORIES[5][0]}</h4>
+                    <small>{CATEGORIES[5][1]} — صفحة خاصة مرفوعة لقسم الكواليس فقط</small>
+                    <div className="pf-throne-actions">
+                      {canVoteHere && (!isVotingClosed || isSelected) ? (
+                        <button
+                          type="button"
+                          className={isSelected ? 'on' : isUsed ? 'used' : 'on'}
+                          onClick={(e) => {
+                            const rect = e.currentTarget.getBoundingClientRect();
+                            onVote(catIdx, mod, rect);
+                          }}
+                        >
+                          {isSelected ? (
+                            '✓ انشر تصويتك على X'
+                          ) : isUsed ? (
+                            <>
+                              <AppIcon name="lock" />
+                              صوّتت لغيره
+                            </>
+                          ) : (
+                            'صوّت له'
+                          )}
+                        </button>
+                      ) : null}
+                      <button type="button" className="pf-throne-back" onClick={onClose}>
+                        ← العودة لقسم ورا الكواليس
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
 
             <h3>قادة ونجوم ورا الكواليس</h3>
             <div className="pf-others">
-              {THRONE_LEADERS.filter((t) => t.id !== mod.id).map((partner) => (
+              {THRONE_LEADERS.filter((t) => t.slug !== slug).map((partner) => (
                 <a
                   key={partner.id}
                   href={`#mod/${encodeURIComponent(partner.slug)}`}
@@ -214,7 +268,13 @@ export function ModProfileModal({
                 </a>
               ))}
               {mods
-                .filter((x) => !x.is_hidden && (x.categories || []).includes(5))
+                .filter(
+                  (x) =>
+                    !x.is_hidden &&
+                    (x.categories || []).includes(5) &&
+                    !findThroneLeaderBySlug(getModSlug(x)) &&
+                    !findThroneLeaderBySlug(x.name)
+                )
                 .map((other) => {
                   const os = getModSlug(other);
                   return (
@@ -309,7 +369,13 @@ export function ModProfileModal({
             <h3>باقي المودات</h3>
             <div className="pf-others">
               {mods
-                .filter((x) => x.id !== mod.id && !x.is_hidden)
+                .filter(
+                  (x) =>
+                    x.id !== mod.id &&
+                    !x.is_hidden &&
+                    !findThroneLeaderBySlug(getModSlug(x)) &&
+                    !findThroneLeaderBySlug(x.name)
+                )
                 .map((other) => {
                   const os = getModSlug(other);
                   return (

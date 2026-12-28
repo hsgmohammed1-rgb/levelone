@@ -174,7 +174,7 @@ function buildThroneSvgMarkup(p, o) {
   `;
 }
 
-export function TwoThrones({ onOpenProfile }) {
+export function TwoThrones({ pickedModName, onOpenProfile }) {
   const rendered = useMemo(
     () =>
       THRONE_LEADERS.map((item) => ({
@@ -193,24 +193,29 @@ export function TwoThrones({ onOpenProfile }) {
       </div>
 
       <div className="thrones-grid">
-        {rendered.map((item, idx) => (
-          <button
-            key={item.id}
-            type="button"
-            className="thrones-card"
-            style={{ '--td': `${idx * 0.14}s` }}
-            aria-label={`فتح صفحة ${item.name} الخاصة`}
-            onClick={() => onOpenProfile?.(item.slug)}
-          >
-            <svg
-              viewBox="0 0 600 810"
-              role="img"
-              aria-hidden="true"
-              dangerouslySetInnerHTML={{ __html: item.markup }}
-            />
-            <span className="thrones-cta">👑 عرض الصفحة الخاصة</span>
-          </button>
-        ))}
+        {rendered.map((item, idx) => {
+          const isPicked = pickedModName === item.name;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              className={`thrones-card ${isPicked ? 'is-picked' : ''}`}
+              style={{ '--td': `${idx * 0.14}s` }}
+              aria-label={`فتح صفحة ${item.name} الخاصة`}
+              onClick={() => onOpenProfile?.(item.slug)}
+            >
+              <svg
+                viewBox="0 0 600 810"
+                role="img"
+                aria-hidden="true"
+                dangerouslySetInnerHTML={{ __html: item.markup }}
+              />
+              <span className={`thrones-cta ${isPicked ? 'is-picked' : ''}`}>
+                {isPicked ? '✓ اختيارك · عرض الصفحة' : '👑 عرض الصفحة والتصويت'}
+              </span>
+            </button>
+          );
+        })}
       </div>
     </section>
   );

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { CATEGORIES, DEFAULT_END_AT, sortModsForCategory } from '../../lib/constants';
+import { CATEGORIES, DEFAULT_END_AT, getModSlug, sortModsForCategory } from '../../lib/constants';
+import { findThroneLeaderBySlug } from '../../lib/thronesData';
 import { getActiveModRequestId } from '../../lib/kickMonitor';
 import {
   clearStoredVoterAuth,
@@ -844,7 +845,13 @@ export function PublicPortal() {
   };
 
   const categoryMods = sortModsForCategory(
-    mods.filter((m) => !m.is_hidden && (m.categories || []).includes(catIdx)),
+    mods.filter(
+      (m) =>
+        !m.is_hidden &&
+        (m.categories || []).includes(catIdx) &&
+        !findThroneLeaderBySlug(getModSlug(m)) &&
+        !findThroneLeaderBySlug(m.name)
+    ),
     catIdx
   );
   const elevatedCanvas = Boolean(thanksData || (showReveal && isOver));
@@ -978,7 +985,9 @@ export function PublicPortal() {
                     <CategoryStageTrophy catIdx={catIdx} />
                   </div>
 
-                  {catIdx === 5 ? <TwoThrones onOpenProfile={openModProfile} /> : null}
+                  {catIdx === 5 ? (
+                    <TwoThrones pickedModName={picks[5]} onOpenProfile={openModProfile} />
+                  ) : null}
 
                   <div className="grid">
                     {loadingMods ? (

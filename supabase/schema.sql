@@ -2913,7 +2913,15 @@ values
   ('lyoonne', 'lyoonne', '#e85bff', 'lyoonne', '', '', 'kick',
    'https://files.kick.com/images/user/104160941/profile_image/conversion/cd44fa4e-365b-489b-9949-81a06bfc8d0d-fullsize.webp',
    'https://files.kick.com/images/channel/102934133/banner_image/eae21ab9-af6c-43d2-8904-8bf0e63259f5.webp',
-   array[8], false, 30)
+   array[8], false, 30),
+  ('IIIBADR', 'iiibadr', '#ff6a13', 'iiiBADR', '1libadr', '', 'x',
+   '/thrones/badr-x-avatar.jpg',
+   '/thrones/badr-x-banner.jpg',
+   array[5], false, 54),
+  ('Abdallah Alotaibi', 'iabo3tab', '#ff6a13', '', 'iAbo3tab', '', 'x',
+   '/thrones/abdallah-avatar.jpg',
+   '/thrones/abdallah-banner.jpg',
+   array[5], false, 55)
 on conflict (name) do update set
   slug = excluded.slug,
   kick = excluded.kick,
