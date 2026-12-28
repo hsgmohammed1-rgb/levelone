@@ -22,6 +22,7 @@ import { ModCard } from './ModCard';
 import { ModProfileModal } from './ModProfileModal';
 import { ModRequestModal } from './ModRequestModal';
 import { SupportModal } from './SupportModal';
+import { TwoThrones } from './TwoThrones';
 import { PopupModal, ThanksShareModal } from './VoteModals';
 import '../../styles/public.css';
 
@@ -976,6 +977,8 @@ export function PublicPortal() {
                   <div className="t3">
                     <CategoryStageTrophy catIdx={catIdx} />
                   </div>
+
+                  {catIdx === 5 ? <TwoThrones /> : null}
 
                   <div className="grid">
                     {loadingMods ? (

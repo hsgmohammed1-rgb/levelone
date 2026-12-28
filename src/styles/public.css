@@ -1085,3 +1085,113 @@ h1, h2, h3, button {
   color: #b59774;
   font-size: 12px;
 }
+
+/* Two Thrones showcase inside "Behind the Scenes" (catIdx === 5) — transparent stage blend */
+.thrones-stage {
+  position: relative;
+  width: min(100%, 840px);
+  margin: 4px auto 34px;
+  padding: 6px 8px 4px;
+  background: transparent;
+  overflow: visible;
+  z-index: 2;
+}
+.thrones-head {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.thrones-line {
+  flex: 1;
+  max-width: 150px;
+  height: 2px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, #ffd257aa, transparent);
+}
+.thrones-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 18px;
+  border-radius: 999px;
+  font: 400 18px Lalezar, Cairo, sans-serif;
+  letter-spacing: 0.3px;
+  color: #fff0c2;
+  background: linear-gradient(180deg, #3a1803cc, #140702cc);
+  border: 1.5px solid #ffc24a88;
+  box-shadow: 0 6px 22px #0008, 0 0 18px #ffb34733;
+  text-shadow: 0 2px 4px #000;
+}
+.thrones-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(10px, 3vw, 44px);
+  align-items: end;
+  justify-items: center;
+}
+.thrones-card {
+  width: min(100%, 355px);
+  margin: 0;
+  position: relative;
+  background: transparent;
+  filter: drop-shadow(0 16px 26px rgba(0, 0, 0, 0.72));
+  transition: transform 0.35s cubic-bezier(0.2, 1.4, 0.35, 1), filter 0.35s ease;
+  animation: throneIn 0.75s var(--td, 0s) cubic-bezier(0.2, 1.35, 0.35, 1) both;
+}
+.thrones-card:hover {
+  transform: translateY(-8px) scale(1.025);
+  filter: drop-shadow(0 22px 34px rgba(0, 0, 0, 0.8)) drop-shadow(0 0 22px rgba(255, 194, 74, 0.28));
+}
+.thrones-card svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+@keyframes throneIn {
+  from {
+    opacity: 0;
+    transform: translateY(28px) scale(0.88);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.thrones-card .ember {
+  animation: throneEmberUp 5s linear infinite;
+}
+@keyframes throneEmberUp {
+  from {
+    transform: translateY(40px);
+    opacity: 0;
+  }
+  30% {
+    opacity: 0.9;
+  }
+  to {
+    transform: translateY(-110px);
+    opacity: 0;
+  }
+}
+@media (max-width: 560px) {
+  .thrones-stage {
+    margin: 0 auto 24px;
+    padding: 4px 2px;
+  }
+  .thrones-badge {
+    font-size: 15px;
+    padding: 5px 12px;
+  }
+  .thrones-grid {
+    gap: 8px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .thrones-card,
+  .thrones-card .ember {
+    animation: none;
+  }
+}
