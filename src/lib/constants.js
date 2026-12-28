@@ -76,20 +76,61 @@ export function getModCategoryOrder(mod, catIdx) {
     const val = map[catIdx] ?? map[String(catIdx)];
     if (val !== undefined && val !== null && val !== '') {
       const n = Number(val);
-      if (Number.isFinite(n)) return n;
+      if (Number.isFinite(n) && n > 0) return n;
     }
   }
-  const globalOrder = Number(mod?.sort_order ?? 99999);
-  return Number.isFinite(globalOrder) ? globalOrder : 99999;
+  const globalOrder = Number(mod?.sort_order ?? 0);
+  return Number.isFinite(globalOrder) && globalOrder > 0 ? globalOrder : 99999;
 }
 
 export function sortModsForCategory(list, catIdx) {
-  return [...(list || [])].sort(
-    (a, b) =>
-      getModCategoryOrder(a, catIdx) - getModCategoryOrder(b, catIdx) ||
-      Number(a?.sort_order ?? 99999) - Number(b?.sort_order ?? 99999) ||
-      Number(a?.id ?? 0) - Number(b?.id ?? 0)
+  return [...(list || [])].sort((a, b) => {
+    const ca = getModCategoryOrder(a, catIdx);
+    const cb = getModCategoryOrder(b, catIdx);
+    if (ca !== cb) return ca - cb;
+    const ga = Number(a?.sort_order) > 0 ? Number(a.sort_order) : 99999;
+    const gb = Number(b?.sort_order) > 0 ? Number(b.sort_order) : 99999;
+    if (ga !== gb) return ga - gb;
+    return Number(a?.id ?? 0) - Number(b?.id ?? 0);
+  });
+}
+
+export function buildEndOrderForMod(allMods, targetCats, existingMod = null) {
+  const list = Array.isArray(allMods) ? allMods : [];
+  const cats = Array.isArray(targetCats) ? targetCats.map(Number).filter(Number.isFinite) : [];
+  const maxGlobal = list.reduce(
+    (mx, m) => Math.max(mx, Number(m?.sort_order) > 0 ? Number(m.sort_order) : 0),
+    0
   );
+
+  const nextSortOrder =
+    existingMod && Number(existingMod.sort_order) > 0
+      ? Number(existingMod.sort_order)
+      : Math.max(maxGlobal, list.length) + 1;
+
+  const baseCatMap =
+    existingMod?.category_orders && typeof existingMod.category_orders === 'object'
+      ? { ...existingMod.category_orders }
+      : {};
+  const prevCats = new Set((existingMod?.categories || []).map(Number));
+
+  for (const catId of cats) {
+    const key = String(catId);
+    const hasExplicit =
+      baseCatMap[key] !== undefined && baseCatMap[key] !== null && Number(baseCatMap[key]) > 0;
+    if (existingMod && prevCats.has(catId) && hasExplicit) continue;
+    if (existingMod && prevCats.has(catId) && Number(existingMod.sort_order) > 0) continue;
+
+    const maxInCat = list
+      .filter((m) => (!existingMod || m.id !== existingMod.id) && (m.categories || []).includes(catId))
+      .reduce((mx, m) => {
+        const ord = getModCategoryOrder(m, catId);
+        return Number.isFinite(ord) && ord < 90000 ? Math.max(mx, ord) : mx;
+      }, 0);
+    baseCatMap[key] = maxInCat + 1;
+  }
+
+  return { sort_order: nextSortOrder, category_orders: baseCatMap };
 }
 
 export function cleanHandle(v) {

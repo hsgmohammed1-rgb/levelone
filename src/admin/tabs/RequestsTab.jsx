@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { CATEGORIES, cleanHandle, getModSlug, isValidPicUrl } from '../../lib/constants';
+import { CATEGORIES, buildEndOrderForMod, cleanHandle, getModSlug, isValidPicUrl } from '../../lib/constants';
 import { extractFromKick } from '../../lib/mediaExtractor';
 import { supabase } from '../../lib/supabase';
 import { recordAuditLog } from '../AdminHelpers';
@@ -89,6 +89,8 @@ export function RequestsTab({ profile, onToast }) {
         }
       }
 
+      const orderFields = buildEndOrderForMod(allMods || [], nextCats, existing);
+
       const modPayload = {
         name: modName,
         slug: existing?.slug || getModSlug({ kick: nextKick, name: modName }),
@@ -100,15 +102,28 @@ export function RequestsTab({ profile, onToast }) {
         img_url: nextImg,
         banner_url: nextBanner,
         categories: nextCats,
+        sort_order: orderFields.sort_order,
+        category_orders: orderFields.category_orders,
         is_hidden: existing?.is_hidden ?? false,
         updated_at: new Date().toISOString(),
       };
 
+      const saveModWithOrderFallback = async (op) => {
+        const res = await op(modPayload);
+        if (res.error && /category_orders/i.test(res.error.message || '')) {
+          const { category_orders: _omit, ...withoutCatOrders } = modPayload;
+          return op(withoutCatOrders);
+        }
+        return res;
+      };
+
       if (existing) {
-        const { error } = await supabase.from('mods').update(modPayload).eq('id', existing.id);
+        const { error } = await saveModWithOrderFallback((p) =>
+          supabase.from('mods').update(p).eq('id', existing.id)
+        );
         if (error) throw error;
       } else {
-        const { error } = await supabase.from('mods').insert(modPayload);
+        const { error } = await saveModWithOrderFallback((p) => supabase.from('mods').insert(p));
         if (error) throw error;
       }
 

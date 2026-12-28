@@ -96,6 +96,59 @@ create table if not exists public.mods (
 
 alter table public.mods add column if not exists category_orders jsonb not null default '{}';
 
+-- Ensure any newly inserted mod lands at the END of the list and at the END of each category
+create or replace function public.assign_last_mod_order_on_insert()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_max_sort int;
+  v_cat int;
+  v_max_cat int;
+  v_orders jsonb := coalesce(new.category_orders, '{}'::jsonb);
+begin
+  if new.sort_order is null or new.sort_order <= 0 then
+    select greatest(coalesce(max(sort_order), 0), count(*)::int) + 1
+    into v_max_sort
+    from public.mods;
+    new.sort_order := v_max_sort;
+  end if;
+
+  if new.categories is not null then
+    foreach v_cat in array new.categories loop
+      if not (v_orders ? v_cat::text)
+         or coalesce(nullif(v_orders->>v_cat::text, '')::int, 0) <= 0 then
+        select coalesce(
+          max(
+            coalesce(
+              nullif(m.category_orders->>v_cat::text, '')::int,
+              case when m.sort_order > 0 then m.sort_order else 0 end
+            )
+          ),
+          0
+        ) + 1
+        into v_max_cat
+        from public.mods m
+        where v_cat = any(m.categories);
+
+        v_orders := jsonb_set(v_orders, array[v_cat::text], to_jsonb(v_max_cat), true);
+      end if;
+    end loop;
+  end if;
+
+  new.category_orders := v_orders;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_mods_default_last_order on public.mods;
+create trigger trg_mods_default_last_order
+before insert on public.mods
+for each row
+execute function public.assign_last_mod_order_on_insert();
+
 -- 4. Voter Accounts / Sessions (Cross-device account + security + IP tracking)
 create table if not exists public.voter_sessions (
   voter_token text primary key check (length(trim(voter_token)) >= 24),
@@ -1864,22 +1917,60 @@ begin
 
     v_next_slug := coalesce(nullif(v_mod.slug, ''), lower(regexp_replace(v_mod.name, '\s+', '_', 'g')));
 
-    update public.mods
-    set kick = v_next_kick,
-        x_handle = v_next_x,
-        discord = v_next_dc,
-        categories = v_next_cats,
-        color = case
-          when v_req.request_type = 'edit' and trim(coalesce(v_req.color, '')) ~* '^#[0-9a-f]{6}$'
-            then lower(trim(v_req.color))
-          else color
-        end,
-        avatar_source = v_next_source,
-        img_url = v_next_img,
-        banner_url = v_next_banner,
-        slug = v_next_slug,
-        updated_at = now()
-    where id = v_mod.id;
+    -- Preserve saved per-category order and place newly added categories at the end
+    declare
+      v_orders jsonb := coalesce(v_mod.category_orders, '{}'::jsonb);
+      v_next_sort int := v_mod.sort_order;
+      v_cat int;
+      v_max_cat int;
+    begin
+      if v_next_sort is null or v_next_sort <= 0 then
+        select greatest(coalesce(max(sort_order), 0), count(*)::int) + 1
+        into v_next_sort
+        from public.mods;
+      end if;
+
+      if v_req.request_type = 'change' and v_next_cats is not null then
+        foreach v_cat in array v_next_cats loop
+          if not (v_cat = any(coalesce(v_mod.categories, '{}')))
+             and (not (v_orders ? v_cat::text) or coalesce(nullif(v_orders->>v_cat::text, '')::int, 0) <= 0) then
+            select coalesce(
+              max(
+                coalesce(
+                  nullif(m.category_orders->>v_cat::text, '')::int,
+                  case when m.sort_order > 0 then m.sort_order else 0 end
+                )
+              ),
+              0
+            ) + 1
+            into v_max_cat
+            from public.mods m
+            where m.id <> v_mod.id and v_cat = any(m.categories);
+
+            v_orders := jsonb_set(v_orders, array[v_cat::text], to_jsonb(v_max_cat), true);
+          end if;
+        end loop;
+      end if;
+
+      update public.mods
+      set kick = v_next_kick,
+          x_handle = v_next_x,
+          discord = v_next_dc,
+          categories = v_next_cats,
+          sort_order = v_next_sort,
+          category_orders = v_orders,
+          color = case
+            when v_req.request_type = 'edit' and trim(coalesce(v_req.color, '')) ~* '^#[0-9a-f]{6}$'
+              then lower(trim(v_req.color))
+            else color
+          end,
+          avatar_source = v_next_source,
+          img_url = v_next_img,
+          banner_url = v_next_banner,
+          slug = v_next_slug,
+          updated_at = now()
+      where id = v_mod.id;
+    end;
 
     update public.mod_requests
     set status = 'auto_applied',

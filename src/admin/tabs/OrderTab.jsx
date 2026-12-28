@@ -42,11 +42,11 @@ export function OrderTab({ profile, onToast }) {
   const computedForView = useMemo(() => {
     const base = showHidden ? mods : mods.filter((m) => !m.is_hidden);
     if (selectedView === 'all') {
-      return [...base].sort(
-        (a, b) =>
-          Number(a?.sort_order ?? 99999) - Number(b?.sort_order ?? 99999) ||
-          Number(a?.id ?? 0) - Number(b?.id ?? 0)
-      );
+      return [...base].sort((a, b) => {
+        const ga = Number(a?.sort_order) > 0 ? Number(a.sort_order) : 99999;
+        const gb = Number(b?.sort_order) > 0 ? Number(b.sort_order) : 99999;
+        return ga - gb || Number(a?.id ?? 0) - Number(b?.id ?? 0);
+      });
     }
     const inCat = base.filter((m) => (m.categories || []).includes(selectedView));
     return sortModsForCategory(inCat, selectedView);

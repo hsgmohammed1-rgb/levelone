@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { CATEGORIES, cleanHandle, getModSlug, safeHex } from '../../lib/constants';
+import { CATEGORIES, buildEndOrderForMod, cleanHandle, getModSlug, safeHex } from '../../lib/constants';
 import { extractAndStoreFromX, extractFromKick, uploadImageFile } from '../../lib/mediaExtractor';
 import { supabase } from '../../lib/supabase';
 import { AdminAvatar, AdminBanner, recordAuditLog } from '../AdminHelpers';
@@ -28,6 +28,10 @@ export function ModsTab({ profile, onToast }) {
 
   const openNew = () => {
     setExtractMsg('');
+    const maxSort = mods.reduce(
+      (mx, m) => Math.max(mx, Number(m?.sort_order) > 0 ? Number(m.sort_order) : 0),
+      0
+    );
     setDraft({
       id: null,
       name: '',
@@ -40,7 +44,7 @@ export function ModsTab({ profile, onToast }) {
       banner_url: '',
       categories: [],
       is_hidden: false,
-      sort_order: mods.length + 1,
+      sort_order: Math.max(maxSort, mods.length) + 1,
     });
   };
 
@@ -63,6 +67,9 @@ export function ModsTab({ profile, onToast }) {
 
     setBusy(true);
     try {
+      const existingMod = draft.id ? mods.find((m) => m.id === draft.id) || null : null;
+      const orderFields = buildEndOrderForMod(mods, draft.categories || [], existingMod);
+      const manualSort = Number(draft.sort_order || 0);
       const payload = {
         name: cleanName,
         slug: getModSlug({ ...draft, name: cleanName }),
@@ -75,16 +82,28 @@ export function ModsTab({ profile, onToast }) {
         banner_url: draft.banner_url || '',
         categories: draft.categories || [],
         is_hidden: Boolean(draft.is_hidden),
-        sort_order: Number(draft.sort_order || 0),
+        sort_order: manualSort > 0 ? manualSort : orderFields.sort_order,
+        category_orders: orderFields.category_orders,
         updated_at: new Date().toISOString(),
       };
 
+      const saveWithFallback = async (op) => {
+        const res = await op(payload);
+        if (res.error && /category_orders/i.test(res.error.message || '')) {
+          const { category_orders: _omit, ...rest } = payload;
+          return op(rest);
+        }
+        return res;
+      };
+
       if (draft.id) {
-        const { error } = await supabase.from('mods').update(payload).eq('id', draft.id);
+        const { error } = await saveWithFallback((p) =>
+          supabase.from('mods').update(p).eq('id', draft.id)
+        );
         if (error) throw error;
         await recordAuditLog(profile, 'تعديل مرشح', { name: cleanName });
       } else {
-        const { error } = await supabase.from('mods').insert(payload);
+        const { error } = await saveWithFallback((p) => supabase.from('mods').insert(p));
         if (error) throw error;
         await recordAuditLog(profile, 'إضافة مرشح جديد', { name: cleanName });
       }
