@@ -1209,6 +1209,41 @@ h1, h2, h3, button {
   color: #ffb985;
   margin-top: 4px;
 }
+
+/* Rejected Mod Request Notice Modal */
+.box.rej-modal {
+  border-color: #ff4d6d;
+  box-shadow: 0 0 42px rgba(255, 77, 109, 0.35), 0 18px 40px #000a;
+}
+.box.rej-modal h2 {
+  color: #ff8ea2;
+}
+.rej-med {
+  background: linear-gradient(135deg, #ff4d6d, #9b1130) !important;
+  color: #fff !important;
+  box-shadow: 0 0 26px rgba(255, 77, 109, 0.55) !important;
+}
+.rej-reason-box {
+  margin: 12px 0 4px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  border: 1px solid #ff4d6d66;
+  background: rgba(255, 77, 109, 0.12);
+  text-align: start;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.rej-reason-box b {
+  font-size: 13px;
+  color: #ffb3c1;
+}
+.rej-reason-box span {
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1.7;
+  color: #fff;
+}
 .pf-a.throne-honor {
   max-width: 420px;
   flex: 1 1 320px;

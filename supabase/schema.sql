@@ -264,6 +264,7 @@ alter table public.mod_requests add column if not exists verified_message_id tex
 alter table public.mod_requests add column if not exists verify_expires_at timestamptz;
 alter table public.mod_requests add column if not exists applied_at timestamptz;
 alter table public.mod_requests add column if not exists reject_reason text not null default '';
+alter table public.mod_requests add column if not exists rejection_seen_at timestamptz;
 
 alter table public.mod_requests drop constraint if exists mod_requests_status_check;
 alter table public.mod_requests
@@ -2053,6 +2054,94 @@ begin
 end;
 $$;
 
+create or replace function public.get_my_rejected_mod_notification(
+  p_voter_token text,
+  p_session_secret text default ''
+)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  v_tok text := trim(coalesce(p_voter_token, ''));
+  v_sec text := trim(coalesce(p_session_secret, ''));
+  v_acc record;
+  v_req record;
+begin
+  if not public.is_registered_voter(v_tok) then
+    return null;
+  end if;
+
+  select * into v_acc from public.voter_sessions where voter_token = v_tok;
+  if not found then
+    return null;
+  end if;
+  if length(coalesce(v_acc.session_secret, '')) >= 16 and v_acc.session_secret <> v_sec then
+    return null;
+  end if;
+
+  select * into v_req
+  from public.mod_requests
+  where requester_token = v_tok
+    and status = 'rejected'
+    and rejection_seen_at is null
+    and coalesce(reject_reason, '') not in ('تم استبداله بطلب جديد', 'تم إلغاء الطلب من المستخدم')
+  order by updated_at desc, created_at desc
+  limit 1;
+
+  if not found then
+    return null;
+  end if;
+
+  return jsonb_build_object(
+    'id', v_req.id,
+    'request_type', v_req.request_type,
+    'mod_name', coalesce(nullif(v_req.target_mod_name, ''), v_req.name),
+    'streamer_name', coalesce(v_req.streamer_name, ''),
+    'reject_reason', coalesce(nullif(trim(v_req.reject_reason), ''), 'مرفوض من الإدارة'),
+    'updated_at', v_req.updated_at,
+    'created_at', v_req.created_at
+  );
+end;
+$$;
+
+create or replace function public.dismiss_my_rejected_mod_notification(
+  p_voter_token text,
+  p_session_secret text default '',
+  p_request_id uuid default null
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_tok text := trim(coalesce(p_voter_token, ''));
+  v_sec text := trim(coalesce(p_session_secret, ''));
+  v_acc record;
+begin
+  if length(v_tok) < 24 then
+    return;
+  end if;
+
+  select * into v_acc from public.voter_sessions where voter_token = v_tok;
+  if not found then
+    return;
+  end if;
+  if length(coalesce(v_acc.session_secret, '')) >= 16 and v_acc.session_secret <> v_sec then
+    return;
+  end if;
+
+  update public.mod_requests
+  set rejection_seen_at = now()
+  where requester_token = v_tok
+    and status = 'rejected'
+    and (p_request_id is null or id = p_request_id);
+end;
+$$;
+
 -- N3. Save Per-Award & Global Mod Ordering (requires 'ord' or 'mods')
 create or replace function public.save_category_mod_order(
   p_category_id int,
@@ -2667,6 +2756,12 @@ grant execute on function public.verify_and_finalize_mod_request(uuid, text, tex
 
 revoke all on function public.cancel_my_mod_request(uuid, text) from public;
 grant execute on function public.cancel_my_mod_request(uuid, text) to anon, authenticated;
+
+revoke all on function public.get_my_rejected_mod_notification(text, text) from public;
+grant execute on function public.get_my_rejected_mod_notification(text, text) to anon, authenticated;
+
+revoke all on function public.dismiss_my_rejected_mod_notification(text, text, uuid) from public;
+grant execute on function public.dismiss_my_rejected_mod_notification(text, text, uuid) to anon, authenticated;
 
 revoke all on function public.get_admin_user_accounts() from public;
 grant execute on function public.get_admin_user_accounts() to authenticated;

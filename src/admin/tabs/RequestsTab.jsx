@@ -4,11 +4,21 @@ import { extractFromKick } from '../../lib/mediaExtractor';
 import { supabase } from '../../lib/supabase';
 import { recordAuditLog } from '../AdminHelpers';
 
+const REJECT_REASON_SUGGESTIONS = [
+  'غير مسجّل كمود في قناة الستريمر',
+  'البيانات أو الحسابات المرفقة غير صحيحة',
+  'لم يستوفِ شروط الترشّح للجوائز',
+  'الصورة أو البانر غير مناسب أو لحساب آخر',
+  'طلب مكرر أو موجود مسبقاً في المرشحين',
+  'الفئات المختارة غير مناسبة للترشيح',
+];
+
 export function RequestsTab({ profile, onToast }) {
   const [requests, setRequests] = useState([]);
   const [tab, setTab] = useState('pending'); // 'pending' | 'auto_applied' | 'rejected' | 'history'
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState(null);
+  const [rejectModal, setRejectModal] = useState(null); // { req, reason, isEdit }
 
   const loadRequests = useCallback(async () => {
     const { data } = await supabase
@@ -160,22 +170,53 @@ export function RequestsTab({ profile, onToast }) {
     }
   };
 
-  const reject = async (r) => {
-    if (!window.confirm('رفض الطلب؟')) return;
+  const openRejectModal = (r, isEdit = false) => {
+    const existing = String(r.reject_reason || '').trim();
+    const initialReason =
+      isEdit && existing && existing !== 'مرفوض من الإدارة' ? existing : '';
+    setRejectModal({ req: r, reason: initialReason, isEdit });
+  };
+
+  const confirmReject = async () => {
+    if (!rejectModal?.req) return;
+    const r = rejectModal.req;
+    const cleanReason = String(rejectModal.reason || '').trim().slice(0, 240);
+    if (!cleanReason) {
+      onToast('اختر سبباً مقترحاً أو اكتب سبب الرفض ليظهر للشخص');
+      return;
+    }
+
     setBusyId(r.id);
-    await supabase
-      .from('mod_requests')
-      .update({
+    try {
+      const payload = {
         status: 'rejected',
-        reject_reason: 'مرفوض من الإدارة',
+        reject_reason: cleanReason,
         reviewed_by: profile.user_id,
+        rejection_seen_at: null,
         updated_at: new Date().toISOString(),
-      })
-      .eq('id', r.id);
-    await recordAuditLog(profile, 'رفض طلب مود', { mod: r.target_mod_name || r.name });
-    await loadRequests();
-    setBusyId(null);
-    onToast('تم رفض الطلب');
+      };
+
+      let { error } = await supabase.from('mod_requests').update(payload).eq('id', r.id);
+      if (error && /rejection_seen_at/i.test(error.message || '')) {
+        const { rejection_seen_at: _omit, ...plain } = payload;
+        const retry = await supabase.from('mod_requests').update(plain).eq('id', r.id);
+        error = retry.error;
+      }
+      if (error) throw error;
+
+      await recordAuditLog(
+        profile,
+        rejectModal.isEdit ? 'تعديل سبب رفض طلب' : 'رفض طلب مود',
+        { mod: r.target_mod_name || r.name, reason: cleanReason }
+      );
+      setRejectModal(null);
+      await loadRequests();
+      onToast(rejectModal.isEdit ? 'تم حفظ سبب الرفض وإرسال الإشعار للشخص ✓' : 'تم رفض الطلب وحفظ السبب ✓');
+    } catch (err) {
+      onToast(err?.message || 'تعذر حفظ الرفض');
+    } finally {
+      setBusyId(null);
+    }
   };
 
   const markReviewed = async (r) => {
@@ -382,9 +423,9 @@ export function RequestsTab({ profile, onToast }) {
                       type="button"
                       className="red"
                       disabled={busyId === r.id}
-                      onClick={() => reject(r)}
+                      onClick={() => openRejectModal(r, false)}
                     >
-                      ❌ رفض
+                      ❌ رفض وذكر السبب
                     </button>
                   </>
                 ) : r.status === 'auto_applied' ? (
@@ -401,6 +442,15 @@ export function RequestsTab({ profile, onToast }) {
                     <button
                       type="button"
                       className="gold"
+                      disabled={busyId === r.id}
+                      onClick={() => openRejectModal(r, true)}
+                    >
+                      {!r.reject_reason || r.reject_reason === 'مرفوض من الإدارة'
+                        ? '📝 إضافة سبب الرفض'
+                        : '✏️ تعديل السبب'}
+                    </button>
+                    <button
+                      type="button"
                       disabled={busyId === r.id}
                       onClick={() => restoreToPending(r)}
                     >
@@ -430,6 +480,71 @@ export function RequestsTab({ profile, onToast }) {
           ))}
         </div>
       )}
+
+      {rejectModal ? (
+        <div className="adm-sh">
+          <div className="adm-c" style={{ width: 'min(520px, 100%)', maxHeight: '90vh', overflowY: 'auto' }}>
+            <h2>
+              {rejectModal.isEdit ? '📝 إضافة / تعديل سبب الرفض' : '⛔ رفض الطلب وتحديد السبب'} —{' '}
+              {rejectModal.req.target_mod_name || rejectModal.req.name}
+            </h2>
+            <p style={{ fontSize: 13, color: '#b8afd0', marginBottom: 10 }}>
+              سيظهر هذا السبب مباشرة للشخص عند دخوله للموقع في رسالة «تم رفضك».
+            </p>
+
+            <label style={{ display: 'block', fontSize: 13, fontWeight: 700, color: '#ffe08a', marginBottom: 6 }}>
+              💡 أسباب مقترحة (اضغط للاختيار):
+            </label>
+            <div className="adm-chips" style={{ marginBottom: 10 }}>
+              {REJECT_REASON_SUGGESTIONS.map((sug) => (
+                <button
+                  key={sug}
+                  type="button"
+                  className={`ch ${rejectModal.reason.trim() === sug ? 'on' : ''}`}
+                  onClick={() => setRejectModal((m) => (m ? { ...m, reason: sug } : m))}
+                >
+                  {sug}
+                </button>
+              ))}
+            </div>
+
+            <label>
+              سبب الرفض (يظهر للمرفوض)
+              <textarea
+                rows={3}
+                maxLength={240}
+                value={rejectModal.reason}
+                placeholder="اكتب سبب الرفض أو اختر سبباً من الأعلى..."
+                onChange={(e) =>
+                  setRejectModal((m) => (m ? { ...m, reason: e.target.value } : m))
+                }
+              />
+            </label>
+
+            <div className="adm-row" style={{ marginTop: 14 }}>
+              <button
+                type="button"
+                className="red"
+                disabled={busyId === rejectModal.req.id}
+                onClick={confirmReject}
+              >
+                {busyId === rejectModal.req.id
+                  ? 'جاري الحفظ...'
+                  : rejectModal.isEdit
+                    ? '💾 حفظ السبب وإشعار الشخص'
+                    : '⛔ تأكيد الرفض وإرسال السبب'}
+              </button>
+              <button
+                type="button"
+                disabled={busyId === rejectModal.req.id}
+                onClick={() => setRejectModal(null)}
+              >
+                إلغاء
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

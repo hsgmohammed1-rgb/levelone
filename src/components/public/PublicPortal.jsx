@@ -107,6 +107,7 @@ export function PublicPortal() {
   const [showReveal, setShowReveal] = useState(false);
   const [publicWinners, setPublicWinners] = useState([]);
   const [unreadNotifs, setUnreadNotifs] = useState([]);
+  const [rejectedNotice, setRejectedNotice] = useState(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const prevIsOverRef = useRef(null);
   const knownMsgIdsRef = useRef(new Set());
@@ -429,8 +430,17 @@ export function PublicPortal() {
         return res;
       };
 
-      const [{ data: myPicks }, { data: myMsgs }] = await withTimeout(
-        Promise.all([fetchPicks(), fetchMsgs()]),
+      const fetchRejectedNotice = async () => {
+        const res = await supabase.rpc('get_my_rejected_mod_notification', {
+          p_voter_token: activeToken,
+          p_session_secret: activeSecret,
+        });
+        if (res.error?.code === 'PGRST202') return { data: null };
+        return res;
+      };
+
+      const [{ data: myPicks }, { data: myMsgs }, { data: rejData }] = await withTimeout(
+        Promise.all([fetchPicks(), fetchMsgs(), fetchRejectedNotice()]),
         7000
       );
 
@@ -444,6 +454,20 @@ export function PublicPortal() {
 
       if (Array.isArray(myMsgs)) {
         syncMessagesList(myMsgs);
+      }
+
+      if (rejData && rejData.id) {
+        try {
+          const seenRaw = JSON.parse(localStorage.getItem('l1_seen_rejects_v1') || '{}');
+          const sig = `${rejData.id}:${rejData.reject_reason || ''}`;
+          if (seenRaw[rejData.id] !== sig) {
+            setRejectedNotice(rejData);
+          }
+        } catch {
+          setRejectedNotice(rejData);
+        }
+      } else {
+        setRejectedNotice(null);
       }
     } catch {
       setDbOffline(true);
@@ -820,6 +844,31 @@ export function PublicPortal() {
     });
   };
 
+  const dismissRejectedNotice = useCallback(
+    async (reapply = false) => {
+      const cur = rejectedNotice;
+      setRejectedNotice(null);
+      if (cur?.id) {
+        try {
+          const seenRaw = JSON.parse(localStorage.getItem('l1_seen_rejects_v1') || '{}');
+          seenRaw[cur.id] = `${cur.id}:${cur.reject_reason || ''}`;
+          localStorage.setItem('l1_seen_rejects_v1', JSON.stringify(seenRaw));
+        } catch {
+          // ignore
+        }
+        await supabase
+          .rpc('dismiss_my_rejected_mod_notification', {
+            p_voter_token: voterToken,
+            p_session_secret: sessionSecret || '',
+            p_request_id: cur.id,
+          })
+          .catch(() => {});
+      }
+      if (reapply) setShowRequest(true);
+    },
+    [rejectedNotice, voterToken, sessionSecret]
+  );
+
   const openReveal = useCallback(async () => {
     if (isOver) {
       const { data } = await supabase.rpc('get_public_winners');
@@ -1056,6 +1105,34 @@ export function PublicPortal() {
               onClose={closeModProfile}
               onNavigateMod={openModProfile}
             />
+          ) : null}
+
+          {rejectedNotice && !showRequest ? (
+            <div className="ov" role="alertdialog" aria-modal="true" aria-label="إشعار رفض الطلب">
+              <div className="box vm en rej-modal">
+                <div className="med rej-med">
+                  <AppIcon name="x0" />
+                </div>
+                <h2>⛔ تم رفض طلبك</h2>
+                <p>
+                  {rejectedNotice.request_type === 'add'
+                    ? `تم رفض طلب انضمامك كمود باسم «${rejectedNotice.mod_name || ''}».`
+                    : `تم رفض طلبك الخاص بـ «${rejectedNotice.mod_name || ''}».`}
+                </p>
+                <div className="rej-reason-box">
+                  <b>📌 سبب الرفض من الإدارة:</b>
+                  <span>{rejectedNotice.reject_reason || 'مرفوض من الإدارة'}</span>
+                </div>
+                <div className="ft">
+                  <button type="button" className="go" onClick={() => dismissRejectedNotice(false)}>
+                    حسناً، فهمت
+                  </button>
+                  <button type="button" className="bk" onClick={() => dismissRejectedNotice(true)}>
+                    🔄 تقديم طلب جديد
+                  </button>
+                </div>
+              </div>
+            </div>
           ) : null}
 
           {showRequest ? (
