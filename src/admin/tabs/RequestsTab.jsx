@@ -6,7 +6,7 @@ import { recordAuditLog } from '../AdminHelpers';
 
 export function RequestsTab({ profile, onToast }) {
   const [requests, setRequests] = useState([]);
-  const [tab, setTab] = useState('pending'); // 'pending' | 'auto_applied' | 'history'
+  const [tab, setTab] = useState('pending'); // 'pending' | 'auto_applied' | 'rejected' | 'history'
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState(null);
 
@@ -26,17 +26,19 @@ export function RequestsTab({ profile, onToast }) {
   const counts = useMemo(() => {
     const pending = requests.filter((r) => r.status === 'pending').length;
     const autoApplied = requests.filter((r) => r.status === 'auto_applied').length;
+    const rejected = requests.filter((r) => r.status === 'rejected').length;
     const history = requests.filter((r) =>
-      ['rejected', 'approved', 'awaiting_verification'].includes(r.status)
+      ['approved', 'awaiting_verification'].includes(r.status)
     ).length;
-    return { pending, autoApplied, history };
+    return { pending, autoApplied, rejected, history };
   }, [requests]);
 
   const visibleRequests = useMemo(() => {
     if (tab === 'pending') return requests.filter((r) => r.status === 'pending');
     if (tab === 'auto_applied') return requests.filter((r) => r.status === 'auto_applied');
+    if (tab === 'rejected') return requests.filter((r) => r.status === 'rejected');
     return requests.filter((r) =>
-      ['rejected', 'approved', 'awaiting_verification'].includes(r.status)
+      ['approved', 'awaiting_verification'].includes(r.status)
     );
   }, [requests, tab]);
 
@@ -192,6 +194,23 @@ export function RequestsTab({ profile, onToast }) {
     onToast('تم تسجيل المراجعة ✓');
   };
 
+  const restoreToPending = async (r) => {
+    setBusyId(r.id);
+    await supabase
+      .from('mod_requests')
+      .update({
+        status: 'pending',
+        reject_reason: '',
+        reviewed_by: profile.user_id,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', r.id);
+    await recordAuditLog(profile, 'إعادة طلب مرفوض للمعلقة', { mod: r.target_mod_name || r.name });
+    await loadRequests();
+    setBusyId(null);
+    onToast('تمت إعادة الطلب إلى قائمة الطلبات المعلقة ✓');
+  };
+
   const removeRequestRow = async (r) => {
     if (!window.confirm('حذف هذا السجل؟')) return;
     setBusyId(r.id);
@@ -225,8 +244,11 @@ export function RequestsTab({ profile, onToast }) {
         >
           ⚡ تعديلات فورية للمراجعة ({counts.autoApplied})
         </button>
+        <button type="button" className={`ch ${tab === 'rejected' ? 'on' : ''}`} onClick={() => setTab('rejected')}>
+          ⛔ المرفوضة ({counts.rejected})
+        </button>
         <button type="button" className={`ch ${tab === 'history' ? 'on' : ''}`} onClick={() => setTab('history')}>
-          📜 السجل والمرفوضة ({counts.history})
+          📜 السجل ({counts.history})
         </button>
         <button type="button" className="ch" onClick={loadRequests}>
           🔄 تحديث
@@ -240,7 +262,9 @@ export function RequestsTab({ profile, onToast }) {
               ? 'ما في طلبات إضافة معلقة 🎉'
               : tab === 'auto_applied'
                 ? 'ما في تعديلات فورية جديدة للمراجعة'
-                : 'السجل فارغ'}
+                : tab === 'rejected'
+                  ? 'ما في طلبات مرفوضة حالياً'
+                  : 'السجل فارغ'}
           </h2>
         </section>
       ) : (
@@ -372,6 +396,25 @@ export function RequestsTab({ profile, onToast }) {
                   >
                     ✓ تمت المراجعة
                   </button>
+                ) : r.status === 'rejected' ? (
+                  <>
+                    <button
+                      type="button"
+                      className="gold"
+                      disabled={busyId === r.id}
+                      onClick={() => restoreToPending(r)}
+                    >
+                      ↩️ إعادة للمراجعة
+                    </button>
+                    <button
+                      type="button"
+                      className="red"
+                      disabled={busyId === r.id}
+                      onClick={() => removeRequestRow(r)}
+                    >
+                      🗑️ حذف السجل
+                    </button>
+                  </>
                 ) : (
                   <button
                     type="button"
