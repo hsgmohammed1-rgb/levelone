@@ -180,27 +180,48 @@ export function ModsTab({ profile, onToast }) {
     }
   };
 
-  const pullFromX = async () => {
+  const pullFromX = async (mode = 'both') => {
     if (!draft) return;
     setBusy(true);
-    setExtractMsg('جاري استخراج صورة X وحفظها في Supabase Storage...');
+    setExtractMsg(
+      mode === 'avatar'
+        ? 'جاري استخراج لوجو تويتر X وحفظه في Supabase Storage...'
+        : mode === 'banner'
+          ? 'جاري استخراج بانر تويتر X وحفظه في Supabase Storage...'
+          : 'جاري استخراج اللوجو والبانر من X وحفظهما في Supabase Storage...'
+    );
     try {
       const res = await extractAndStoreFromX({
         handle: draft.x_handle,
         folder: 'mods',
+        mode,
         onProgress: (m) => setExtractMsg(m),
       });
       setDraft((d) => ({
         ...d,
         avatar_source: 'x',
-        img_url: res.imgUrl || d.img_url,
-        banner_url: res.bannerUrl || d.banner_url,
+        img_url: mode !== 'banner' ? (res.imgUrl || d.img_url) : d.img_url,
+        banner_url: mode !== 'avatar' ? (res.bannerUrl || d.banner_url) : d.banner_url,
       }));
-      setExtractMsg(
-        res.bannerMissing
-          ? 'تم استخراج وحفظ صورة X ✓ (ارفع البانر يدوياً إذا كان محجوباً)'
-          : 'تم استخراج وحفظ صورة وبانر X في التخزين ✓'
-      );
+      if (mode === 'avatar') {
+        setExtractMsg(
+          res.avatarMissing
+            ? 'تعذر العثور على لوجو X لهذا الحساب'
+            : 'تم استخراج وحفظ لوجو X في التخزين ✓ (اضغط حفظ لتثبيت التغيير)'
+        );
+      } else if (mode === 'banner') {
+        setExtractMsg(
+          res.bannerMissing
+            ? 'لا يوجد بانر لحساب X هذا أو تعذر سحبه'
+            : 'تم استخراج وحفظ بانر X في التخزين ✓ (اضغط حفظ لتثبيت التغيير)'
+        );
+      } else {
+        setExtractMsg(
+          res.bannerMissing
+            ? 'تم استخراج وحفظ لوجو X ✓ (هذا الحساب لا يملك بانر على X أو يمكنك رفعه يدوياً)'
+            : 'تم استخراج وحفظ لوجو وبانر X في التخزين ✓ (اضغط حفظ لتثبيت التغيير)'
+        );
+      }
     } catch (e) {
       onToast(e?.message || 'تعذر الاستخراج من X');
       setExtractMsg('');
@@ -337,8 +358,16 @@ export function ModsTab({ profile, onToast }) {
                 <button type="button" disabled={busy} onClick={pullFromKick}>
                   🟢 استخراج من Kick API
                 </button>
-                <button type="button" disabled={busy} onClick={pullFromX}>
-                  𝕏 استخراج ورفع من X
+                <button type="button" className="gold" disabled={busy} onClick={() => pullFromX('both')}>
+                  𝕏 استخراج الكل من X
+                </button>
+              </div>
+              <div className="adm-row" style={{ marginTop: 8 }}>
+                <button type="button" disabled={busy} onClick={() => pullFromX('avatar')}>
+                  👤 استخراج لوجو تويتر
+                </button>
+                <button type="button" disabled={busy} onClick={() => pullFromX('banner')}>
+                  🖼️ استخراج بانر تويتر
                 </button>
               </div>
               {extractMsg ? (

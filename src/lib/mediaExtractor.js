@@ -52,12 +52,30 @@ function loadImageElement(src) {
 export async function compressToBlob(source, targetW, targetH) {
   let objectUrl = '';
   let srcUrl = '';
+  let fetchedBlob = null;
   try {
     if (source instanceof Blob) {
+      fetchedBlob = source;
       objectUrl = URL.createObjectURL(source);
       srcUrl = objectUrl;
     } else {
       srcUrl = String(source || '');
+      // Fetch remote HTTPS images as CORS Blob first so canvas never taints
+      if (/^https:\/\//i.test(srcUrl)) {
+        try {
+          const res = await fetch(srcUrl, { mode: 'cors', signal: AbortSignal.timeout(7000) });
+          if (res.ok) {
+            const b = await res.blob();
+            if (b && b.size > 0 && b.type.startsWith('image/')) {
+              fetchedBlob = b;
+              objectUrl = URL.createObjectURL(b);
+              srcUrl = objectUrl;
+            }
+          }
+        } catch {
+          // fallback to direct Image load below
+        }
+      }
     }
     if (!srcUrl) return null;
 
@@ -72,21 +90,23 @@ export async function compressToBlob(source, targetW, targetH) {
       const dy = (targetH - im.height * scale) / 2;
       ctx.drawImage(im, dx, dy, im.width * scale, im.height * scale);
 
-      const blob = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', 0.85));
+      const blob = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', 0.86));
       if (blob) return blob;
     } catch {
-      // CORS-tainted canvas or non-CORS remote image: fallback to direct fetch if URL
+      if (fetchedBlob) return fetchedBlob;
       if (typeof source === 'string' && /^https:\/\//i.test(source)) {
-        const res = await fetch(source, { signal: AbortSignal.timeout(7000) });
-        if (res.ok) {
-          const b = await res.blob();
-          if (b && b.size > 0 && b.type.startsWith('image/')) return b;
+        try {
+          const res = await fetch(source, { signal: AbortSignal.timeout(7000) });
+          if (res.ok) {
+            const b = await res.blob();
+            if (b && b.size > 0 && b.type.startsWith('image/')) return b;
+          }
+        } catch {
+          // ignore
         }
-      } else if (source instanceof Blob) {
-        return source;
       }
     }
-    return null;
+    return fetchedBlob;
   } finally {
     if (objectUrl) URL.revokeObjectURL(objectUrl);
   }
@@ -220,15 +240,16 @@ export async function uploadImageFile(file, kind = 'img', folder = 'mods') {
 }
 
 /**
- * Extracts X (Twitter) avatar & banner directly on the user's device,
- * optimizes them, and uploads them immediately to Supabase Storage
- * so admin approval never hangs waiting on X's slow API.
+ * Extracts X (Twitter) avatar & banner directly on the user's device / same-origin API,
+ * optimizes them, and uploads them immediately to Supabase Storage.
+ * Supports mode = 'both' | 'avatar' | 'banner'.
  */
 export async function extractAndStoreFromX({
   handle,
   folder = 'requests',
   customImgFile = null,
   customBannerFile = null,
+  mode = 'both',
   onProgress,
 }) {
   const clean = cleanHandle(handle);
@@ -236,48 +257,88 @@ export async function extractAndStoreFromX({
     throw new Error('اكتب يوزر تويتر X أول');
   }
 
+  const wantAvatar = mode !== 'banner';
+  const wantBanner = mode !== 'avatar';
+
   let rawImgUrl = '';
   let rawBannerUrl = '';
+  let inlineImgDataUrl = '';
+  let inlineBannerDataUrl = '';
 
-  if (clean && (!customImgFile || !customBannerFile)) {
-    onProgress?.('جاري سحب الصورة والبانر من X...');
+  const needRemoteImg = wantAvatar && !customImgFile;
+  const needRemoteBanner = wantBanner && !customBannerFile;
 
-    // 1. Fast client-side X profile JSON via FxTwitter (returns both avatar_url and banner_url with CORS *)
+  if (clean && (needRemoteImg || needRemoteBanner)) {
+    onProgress?.(
+      mode === 'banner'
+        ? 'جاري استخراج بانر تويتر X...'
+        : mode === 'avatar'
+          ? 'جاري استخراج لوجو تويتر X...'
+          : 'جاري سحب اللوجو والبانر من X...'
+    );
+
+    // 1. Primary: same-origin Vercel/Vite API (X official guest GraphQL + fallbacks, ZERO CORS issues)
     try {
-      const fxRes = await fetch(`https://api.fxtwitter.com/${encodeURIComponent(clean)}`, {
-        headers: { Accept: 'application/json' },
-        signal: AbortSignal.timeout(5500),
-      });
-      if (fxRes.ok) {
-        const fx = await fxRes.json();
-        if (fx?.user?.avatar_url && !customImgFile) {
-          rawImgUrl = String(fx.user.avatar_url).replace('_normal.', '_400x400.');
+      const apiRes = await fetch(
+        `/api/extract-x?handle=${encodeURIComponent(clean)}&mode=${encodeURIComponent(mode)}&inline=1`,
+        {
+          headers: { Accept: 'application/json' },
+          signal: AbortSignal.timeout(11000),
         }
-        if (fx?.user?.banner_url && !customBannerFile) {
-          rawBannerUrl = String(fx.user.banner_url);
+      );
+      if (apiRes.ok) {
+        const j = await apiRes.json();
+        if (needRemoteImg) {
+          if (j.img) rawImgUrl = j.img;
+          if (j.imgDataUrl) inlineImgDataUrl = j.imgDataUrl;
+        }
+        if (needRemoteBanner) {
+          if (j.banner) rawBannerUrl = j.banner;
+          if (j.bannerDataUrl) inlineBannerDataUrl = j.bannerDataUrl;
         }
       }
     } catch {
-      // continue to fallbacks below
+      // fallback below
     }
 
-    // 2. Fallback to optional Edge Function if either avatar or banner is still missing
-    if ((!rawImgUrl && !customImgFile) || (!rawBannerUrl && !customBannerFile)) {
+    // 2. Fallback: FxTwitter JSON (if still missing either asset)
+    if ((needRemoteImg && !rawImgUrl) || (needRemoteBanner && !rawBannerUrl)) {
+      try {
+        const fxRes = await fetch(`https://api.fxtwitter.com/${encodeURIComponent(clean)}`, {
+          headers: { Accept: 'application/json' },
+          signal: AbortSignal.timeout(5000),
+        });
+        if (fxRes.ok) {
+          const fx = await fxRes.json();
+          if (needRemoteImg && !rawImgUrl && fx?.user?.avatar_url) {
+            rawImgUrl = String(fx.user.avatar_url).replace('_normal.', '_400x400.');
+          }
+          if (needRemoteBanner && !rawBannerUrl && fx?.user?.banner_url) {
+            rawBannerUrl = String(fx.user.banner_url);
+          }
+        }
+      } catch {
+        // continue
+      }
+    }
+
+    // 3. Fallback: optional Supabase Edge Function
+    if ((needRemoteImg && !rawImgUrl) || (needRemoteBanner && !rawBannerUrl)) {
       try {
         const fnPromise = supabase.functions.invoke('extract-x-profile', {
           body: { handle: clean },
         });
         const timeoutPromise = new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 3800));
         const { data } = await Promise.race([fnPromise, timeoutPromise]);
-        if (!rawImgUrl && data?.img) rawImgUrl = data.img;
-        if (!rawBannerUrl && data?.banner) rawBannerUrl = data.banner;
+        if (needRemoteImg && !rawImgUrl && data?.img) rawImgUrl = data.img;
+        if (needRemoteBanner && !rawBannerUrl && data?.banner) rawBannerUrl = data.banner;
       } catch {
         // Edge function optional
       }
     }
 
-    // 3. Final client-side unavatar fallback for X avatar
-    if (!rawImgUrl && !customImgFile) {
+    // 4. Final fallback for avatar only: unavatar.io
+    if (needRemoteImg && !rawImgUrl && !inlineImgDataUrl) {
       try {
         const res = await fetch(`https://unavatar.io/x/${encodeURIComponent(clean)}?json`, {
           signal: AbortSignal.timeout(5000),
@@ -294,39 +355,47 @@ export async function extractAndStoreFromX({
     }
   }
 
-  onProgress?.('جاري حفظ الصورة والبانر في تخزين Supabase...');
+  onProgress?.('جاري حفظ الصور المستخرجة في تخزين Supabase...');
 
   let imgUrl = '';
   let bannerUrl = '';
 
-  if (customImgFile) {
-    imgUrl = await uploadImageFile(customImgFile, 'img', folder);
-  } else if (rawImgUrl) {
-    const imgBlob = await compressToBlob(rawImgUrl, 240, 240);
-    if (imgBlob) {
-      imgUrl = await uploadBlobToStorage(imgBlob, folder, 'x-avatar');
-    } else {
-      imgUrl = rawImgUrl;
+  if (wantAvatar) {
+    if (customImgFile) {
+      imgUrl = await uploadImageFile(customImgFile, 'img', folder);
+    } else if (inlineImgDataUrl || rawImgUrl) {
+      const imgBlob = await compressToBlob(inlineImgDataUrl || rawImgUrl, 240, 240);
+      if (imgBlob) {
+        imgUrl = await uploadBlobToStorage(imgBlob, folder, 'x-avatar');
+      } else if (rawImgUrl) {
+        imgUrl = rawImgUrl;
+      }
     }
   }
 
-  if (customBannerFile) {
-    bannerUrl = await uploadImageFile(customBannerFile, 'banner', folder);
-  } else if (rawBannerUrl) {
-    let bannerBlob = await compressToBlob(`${rawBannerUrl}/1500x500`, 800, 280);
-    if (!bannerBlob) {
-      bannerBlob = await compressToBlob(rawBannerUrl, 800, 280);
-    }
-    if (bannerBlob) {
-      bannerUrl = await uploadBlobToStorage(bannerBlob, folder, 'x-banner');
-    } else {
-      bannerUrl = rawBannerUrl;
+  if (wantBanner) {
+    if (customBannerFile) {
+      bannerUrl = await uploadImageFile(customBannerFile, 'banner', folder);
+    } else if (inlineBannerDataUrl || rawBannerUrl) {
+      let bannerBlob = await compressToBlob(inlineBannerDataUrl || rawBannerUrl, 800, 280);
+      if (!bannerBlob && rawBannerUrl && !rawBannerUrl.endsWith('/1500x500')) {
+        bannerBlob = await compressToBlob(`${rawBannerUrl}/1500x500`, 800, 280);
+      }
+      if (!bannerBlob && rawBannerUrl) {
+        bannerBlob = await compressToBlob(rawBannerUrl.replace(/\/1500x500$/, ''), 800, 280);
+      }
+      if (bannerBlob) {
+        bannerUrl = await uploadBlobToStorage(bannerBlob, folder, 'x-banner');
+      } else if (rawBannerUrl) {
+        bannerUrl = rawBannerUrl;
+      }
     }
   }
 
   return {
     imgUrl,
     bannerUrl,
-    bannerMissing: !bannerUrl,
+    bannerMissing: wantBanner && !bannerUrl,
+    avatarMissing: wantAvatar && !imgUrl,
   };
 }

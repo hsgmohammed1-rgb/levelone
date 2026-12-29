@@ -27,23 +27,74 @@ Deno.serve(async (req) => {
     let img = '';
     let banner = '';
 
-    // 1. Try FxTwitter API for reliable X avatar + banner
+    // 1. Try X Guest GraphQL API (returns both profile_image_url_https & profile_banner_url)
     try {
-      const fxRes = await fetch(`https://api.fxtwitter.com/${encodeURIComponent(clean)}`, {
-        headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0' },
+      const BEARER = 'Bearer AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA';
+      const gtRes = await fetch('https://api.x.com/1.1/guest/activate.json', {
+        method: 'POST',
+        headers: { Authorization: BEARER, 'User-Agent': 'Mozilla/5.0' },
         signal: AbortSignal.timeout(5000),
       });
-      if (fxRes.ok) {
-        const fx = await fxRes.json();
-        if (fx?.user?.avatar_url) {
-          img = String(fx.user.avatar_url).replace('_normal.', '_400x400.');
-        }
-        if (fx?.user?.banner_url) {
-          banner = String(fx.user.banner_url);
+      if (gtRes.ok) {
+        const { guest_token } = await gtRes.json();
+        if (guest_token) {
+          const vars = encodeURIComponent(JSON.stringify({ screen_name: clean, withSafetyModeUserFields: true }));
+          const feats = encodeURIComponent(JSON.stringify({
+            hidden_profile_subscriptions_enabled: true,
+            rweb_tipjar_consumption_enabled: true,
+            responsive_web_graphql_exclude_directive_enabled: true,
+            verified_phone_label_enabled: false,
+            subscriptions_verification_info_is_identity_verified_enabled: true,
+            subscriptions_verification_info_verified_since_enabled: true,
+            highlights_tweets_tab_ui_enabled: true,
+            responsive_web_twitter_article_notes_tab_enabled: true,
+            subscriptions_feature_can_gift_premium: true,
+            creator_subscriptions_tweet_preview_api_enabled: true,
+            responsive_web_graphql_skip_user_profile_image_extensions_enabled: false,
+            responsive_web_graphql_timeline_navigation_enabled: true,
+          }));
+          const gRes = await fetch(
+            `https://api.x.com/graphql/G3KGOASz96M-Qu0nwmGXNg/UserByScreenName?variables=${vars}&features=${feats}`,
+            {
+              headers: { Authorization: BEARER, 'x-guest-token': guest_token, 'User-Agent': 'Mozilla/5.0' },
+              signal: AbortSignal.timeout(5000),
+            }
+          );
+          if (gRes.ok) {
+            const gJson = await gRes.json();
+            const legacy = gJson?.data?.user?.result?.legacy || {};
+            if (legacy.profile_image_url_https) {
+              img = String(legacy.profile_image_url_https).replace('_normal.', '_400x400.');
+            }
+            if (legacy.profile_banner_url) {
+              banner = String(legacy.profile_banner_url) + '/1500x500';
+            }
+          }
         }
       }
     } catch {
-      // continue to fallbacks
+      // fallback below
+    }
+
+    // 2. Fallback to FxTwitter API if needed
+    if (!img || !banner) {
+      try {
+        const fxRes = await fetch(`https://api.fxtwitter.com/${encodeURIComponent(clean)}`, {
+          headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0' },
+          signal: AbortSignal.timeout(5000),
+        });
+        if (fxRes.ok) {
+          const fx = await fxRes.json();
+          if (!img && fx?.user?.avatar_url) {
+            img = String(fx.user.avatar_url).replace('_normal.', '_400x400.');
+          }
+          if (!banner && fx?.user?.banner_url) {
+            banner = String(fx.user.banner_url);
+          }
+        }
+      } catch {
+        // continue to fallbacks
+      }
     }
 
     // 2. Fallback to unavatar for avatar URL if still missing

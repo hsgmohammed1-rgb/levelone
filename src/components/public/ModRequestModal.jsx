@@ -64,6 +64,7 @@ export function ModRequestModal({ mods, onApplied, onViewMod, onClose }) {
   const [customBannerFile, setCustomBannerFile] = useState(null);
   const [extractStatus, setExtractStatus] = useState('');
   const [extracting, setExtracting] = useState(false);
+  const lastExtractedHandleRef = useRef('');
 
   // Card Design Color ('auto' = extracted from avatar/logo, 'manual' = custom color chosen by user)
   const [colorMode, setColorMode] = useState('auto');
@@ -422,6 +423,7 @@ export function ModRequestModal({ mods, onApplied, onViewMod, onClose }) {
         });
         setExtractedImg(result.imgUrl || '');
         setExtractedBanner(result.bannerUrl || '');
+        lastExtractedHandleRef.current = effectiveXHandle;
         setExtractStatus(
           result.bannerMissing
             ? 'تم استخراج وحفظ صورة X في التخزين ✓ (إذا ما طلع بانر X تقدر ترفعه يدوياً بالأسفل)'
@@ -528,7 +530,11 @@ export function ModRequestModal({ mods, onApplied, onViewMod, onClose }) {
       return;
     }
 
-    if (src === 'x' && !extractedImg && !extractedBanner && (effectiveXHandle || customImgFile || customBannerFile)) {
+    if (
+      src === 'x' &&
+      (effectiveXHandle || customImgFile || customBannerFile) &&
+      (lastExtractedHandleRef.current !== effectiveXHandle || (!extractedImg && !extractedBanner))
+    ) {
       await runExtractionPreview('x');
     }
 
@@ -546,7 +552,7 @@ export function ModRequestModal({ mods, onApplied, onViewMod, onClose }) {
       let finalImg = extractedImg;
       let finalBanner = extractedBanner;
 
-      if (src === 'x' && !finalImg && !finalBanner) {
+      if (src === 'x' && (lastExtractedHandleRef.current !== effectiveXHandle || (!finalImg && !finalBanner))) {
         const res = await runExtractionPreview('x');
         if (res) {
           finalImg = res.imgUrl || '';

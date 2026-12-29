@@ -2,18 +2,52 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
+import { extractXProfileData } from './api/extract-x.js';
 
 const kickProxy = {
   '/kick-api': {
     target: 'https://kick.com/api/v2',
     changeOrigin: true,
-    rewrite: (path) => path.replace(/^\/kick-api/, ''),
+    rewrite: (p) => p.replace(/^\/kick-api/, ''),
     headers: {
       Accept: 'application/json',
       'User-Agent': 'Mozilla/5.0',
     },
   },
 };
+
+function localApiPlugin() {
+  const attach = (server) => {
+    server.middlewares.use('/api/extract-x', async (req, res, next) => {
+      try {
+        const urlObj = new URL(req.url || '/', 'http://localhost');
+        let body = {};
+        if (req.method === 'POST') {
+          const chunks = [];
+          for await (const chunk of req) chunks.push(chunk);
+          const raw = Buffer.concat(chunks).toString('utf8');
+          body = raw ? JSON.parse(raw) : {};
+        }
+        const handle = body.handle || urlObj.searchParams.get('handle') || '';
+        const mode = body.mode || urlObj.searchParams.get('mode') || 'both';
+        const inline = body.inline === true || urlObj.searchParams.get('inline') === '1';
+        const result = await extractXProfileData(handle, { mode, inline });
+        res.statusCode = result.status;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(JSON.stringify(result.payload));
+      } catch (err) {
+        res.statusCode = 500;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(JSON.stringify({ ok: false, error: String(err?.message || err) }));
+      }
+    });
+  };
+  return {
+    name: 'local-api-extract-x',
+    configureServer: attach,
+    configurePreviewServer: attach,
+  };
+}
 
 function resolveSiteBase(env) {
   const raw =
@@ -55,7 +89,7 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
   const siteBase = resolveSiteBase(env);
   return {
-    plugins: [react(), ogMetaPlugin(siteBase)],
+    plugins: [react(), localApiPlugin(), ogMetaPlugin(siteBase)],
     server: {
       host: true,
       port: 5173,
