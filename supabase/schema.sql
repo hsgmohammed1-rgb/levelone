@@ -2060,7 +2060,6 @@ create or replace function public.get_my_rejected_mod_notification(
 )
 returns jsonb
 language plpgsql
-stable
 security definer
 set search_path = public
 as $$
@@ -2094,6 +2093,13 @@ begin
   if not found then
     return null;
   end if;
+
+  -- Consume once atomically across all prior rejected requests for this user so it shows ONLY ONCE
+  update public.mod_requests
+  set rejection_seen_at = now()
+  where requester_token = v_tok
+    and status = 'rejected'
+    and rejection_seen_at is null;
 
   return jsonb_build_object(
     'id', v_req.id,

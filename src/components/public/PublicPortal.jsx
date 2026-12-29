@@ -114,7 +114,24 @@ export function PublicPortal() {
   const skipNextAutoLoadRef = useRef(false);
   const loadInFlightRef = useRef(false);
   const lastLoadAtRef = useRef(0);
+  const shownRejectSigRef = useRef('');
   const [dbOffline, setDbOffline] = useState(false);
+
+  const presentRejectedNoticeOnce = useCallback((rejData) => {
+    if (!rejData?.id) return;
+    const sig = `${rejData.id}:${rejData.reject_reason || ''}`;
+    if (shownRejectSigRef.current === sig) return;
+    try {
+      const seenRaw = JSON.parse(localStorage.getItem('l1_seen_rejects_v1') || '{}');
+      if (seenRaw[rejData.id] === sig) return;
+      seenRaw[rejData.id] = sig;
+      localStorage.setItem('l1_seen_rejects_v1', JSON.stringify(seenRaw));
+    } catch {
+      // ignore storage quota errors
+    }
+    shownRejectSigRef.current = sig;
+    setRejectedNotice(rejData);
+  }, []);
 
   const endAtMs = Date.parse(settings.end_at || DEFAULT_END_AT) || Date.parse(DEFAULT_END_AT);
   const isVotingClosed = !settings.voting_open || nowMs >= endAtMs;
@@ -457,17 +474,7 @@ export function PublicPortal() {
       }
 
       if (rejData && rejData.id) {
-        try {
-          const seenRaw = JSON.parse(localStorage.getItem('l1_seen_rejects_v1') || '{}');
-          const sig = `${rejData.id}:${rejData.reject_reason || ''}`;
-          if (seenRaw[rejData.id] !== sig) {
-            setRejectedNotice(rejData);
-          }
-        } catch {
-          setRejectedNotice(rejData);
-        }
-      } else {
-        setRejectedNotice(null);
+        presentRejectedNoticeOnce(rejData);
       }
     } catch {
       setDbOffline(true);
@@ -475,7 +482,7 @@ export function PublicPortal() {
       loadInFlightRef.current = false;
       setLoadingMods(false);
     }
-  }, [voterToken, sessionSecret, verifyGateAndSession, syncMessagesList]);
+  }, [voterToken, sessionSecret, verifyGateAndSession, syncMessagesList, presentRejectedNoticeOnce]);
 
   // Pre-gate & logged-in safe 20s sync (only visible tabs, non-overlapping) + Realtime alerts
   useEffect(() => {
@@ -638,7 +645,7 @@ export function PublicPortal() {
         if (data?.session_secret) finalSecret = data.session_secret;
         if (data?.voter_name) finalName = data.voter_name;
 
-        // Pre-fetch picks & messages right before curtain lifts (non-blocking if fast)
+        // Pre-fetch picks, messages & once-only rejection notice right before curtain lifts
         await Promise.all([
           supabase
             .rpc('get_my_picks', { p_voter_token: finalToken, p_session_secret: finalSecret })
@@ -654,6 +661,15 @@ export function PublicPortal() {
             .rpc('get_my_messages', { p_voter_token: finalToken, p_session_secret: finalSecret })
             .then(({ data: mData }) => {
               if (Array.isArray(mData)) syncMessagesList(mData);
+            })
+            .catch(() => {}),
+          supabase
+            .rpc('get_my_rejected_mod_notification', {
+              p_voter_token: finalToken,
+              p_session_secret: finalSecret,
+            })
+            .then(({ data: rData }) => {
+              if (rData && rData.id) presentRejectedNoticeOnce(rData);
             })
             .catch(() => {}),
         ]);
