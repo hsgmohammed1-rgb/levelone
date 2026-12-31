@@ -1,6 +1,6 @@
 import React from 'react';
 
-export function ActionButtons({ onPrev, onNext, onReveal }) {
+export function ActionButtons({ onPrev, onNext, onReveal, isOver = false }) {
   return (
     <div className="acts">
       <button id="prev" className="act nv" type="button" onClick={onPrev}>
@@ -119,7 +119,7 @@ export function ActionButtons({ onPrev, onNext, onReveal }) {
             <path className="tw t2" d="M346 79Q346 86 353 86Q346 86 346 93Q346 86 339 86Q346 86 346 79Z" fill="#fff" />
           </g>
         </svg>
-        <span>إعلان الفائزين</span>
+        <span>{isOver ? 'إعادة عرض الحفل' : 'إعلان الفائزين'}</span>
       </button>
     </div>
   );

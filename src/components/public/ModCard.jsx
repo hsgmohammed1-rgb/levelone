@@ -3,9 +3,20 @@ import { BRAND_ICONS, getModSlug, safeHex, socialLink } from '../../lib/constant
 import { AppIcon } from '../AppIcon';
 import { ModAvatar, ModBanner } from './Avatar';
 
-export function ModCard({ mod, catIdx, pickedModName, onVote, onOpenProfile, onCopyDiscord }) {
+export function ModCard({
+  mod,
+  catIdx,
+  pickedModName,
+  isOver = false,
+  isVotingClosed = false,
+  isWinner = false,
+  winnerPoints = 0,
+  onVote,
+  onOpenProfile,
+  onCopyDiscord,
+}) {
   const isSelected = pickedModName === mod.name;
-  const isUsed = Boolean(pickedModName) && !isSelected;
+  const isUsed = !isVotingClosed && Boolean(pickedModName) && !isSelected;
   const slug = getModSlug(mod);
 
   const handleCardClick = (e) => {
@@ -15,10 +26,15 @@ export function ModCard({ mod, catIdx, pickedModName, onVote, onOpenProfile, onC
 
   return (
     <article
-      className={`mc ${isSelected ? 'on' : isUsed ? 'used' : ''}`}
+      className={`mc ${isSelected ? 'on' : isUsed ? 'used' : ''} ${isWinner ? 'win-card' : ''}`}
       style={{ '--m': safeHex(mod.color) }}
       onClick={handleCardClick}
     >
+      {isWinner ? (
+        <span className="mc-win-badge">
+          🏆 بطل الفئة{winnerPoints ? ` · ${winnerPoints} نقطة` : ''}
+        </span>
+      ) : null}
       <div className="in">
         <ModBanner mod={mod} />
         <ModAvatar mod={mod} />
@@ -97,12 +113,22 @@ export function ModCard({ mod, catIdx, pickedModName, onVote, onOpenProfile, onC
           className="vb"
           aria-pressed={isSelected}
           onClick={(e) => {
+            if (isVotingClosed && !isSelected) {
+              onOpenProfile(slug);
+              return;
+            }
             const rect = e.currentTarget.getBoundingClientRect();
             onVote(catIdx, mod, rect);
           }}
         >
           {isSelected ? (
-            '✓ صوتك هنا، انشره على X'
+            isVotingClosed ? '✓ كان اختيارك · انشر على X' : '✓ صوتك هنا، انشره على X'
+          ) : isVotingClosed ? (
+            isWinner ? (
+              '🏆 ذكرى الفائز بالجائزة'
+            ) : (
+              '📜 عرض صفحة الذكرى'
+            )
           ) : pickedModName ? (
             <>
               <AppIcon name="lock" />

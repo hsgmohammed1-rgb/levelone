@@ -66,9 +66,9 @@ export function ModProfileModal({
     return () => {
       document.documentElement.style.overflow = '';
       document.body.style.overflow = '';
-      document.title = 'حفل جوائز مودات لفل ون 2026';
+      document.title = isOver ? 'ذكرى حفل جوائز مودات لفل ون 2026 🏆' : 'حفل جوائز مودات لفل ون 2026';
     };
-  }, [mod]);
+  }, [mod, isOver]);
 
   if (!mod && loadingMods && !throneLeader) {
     return (
@@ -86,7 +86,7 @@ export function ModProfileModal({
         <div className="nf">
           <h2>ما لقينا هالمود</h2>
           <button type="button" onClick={onClose}>
-            رجوع للتصويت
+            {isVotingClosed ? 'رجوع للأرشيف' : 'رجوع للتصويت'}
           </button>
         </div>
       </div>
@@ -110,7 +110,9 @@ export function ModProfileModal({
 
   const tweetText = isThrone
     ? `${mod.name} — قائد ما وراء الكواليس في Level One 👑`
-    : `صوّتوا لـ ${mod.name} في حفل جوائز مودات Level One 🏆`;
+    : isOver
+      ? `ذكرى حفل جوائز مودات Level One 2026 — ${mod.name} 🏆`
+      : `صوّتوا لـ ${mod.name} في حفل جوائز مودات Level One 🏆`;
   const tweetShareUrl =
     'https://twitter.com/intent/tweet?text=' +
     encodeURIComponent(tweetText) +

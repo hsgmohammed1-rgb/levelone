@@ -9,6 +9,7 @@ export function GateView({
   notice = '',
   isOver = false,
   onOpenShow,
+  onBrowseArchive,
   onEnter,
 }) {
   const [name, setName] = useState(initialName || '');
@@ -71,7 +72,7 @@ export function GateView({
       </div>
 
       <div className="title">
-        <h1>حفل جوائز المودات</h1>
+        <h1>{isOver ? 'ذكرى حفل جوائز المودات' : 'حفل جوائز المودات'}</h1>
         <div className="year">2026</div>
       </div>
 
@@ -88,7 +89,11 @@ export function GateView({
       </div>
 
       <p className="tag">
-        {redirectHint ? (
+        {isOver ? (
+          <>
+            ✨ انتهى التصويت وتُوج الأبطال — <b>هذه الصفحة ذكرى خالدة لحفل 2026</b>
+          </>
+        ) : redirectHint ? (
           'سجّل اسمك أولاً للدخول وعرض صفحة المود والتصويت'
         ) : (
           <>
@@ -98,34 +103,50 @@ export function GateView({
       </p>
 
       <div className="form">
-        {isOver && onOpenShow ? (
-          <button
-            id="enter"
-            type="button"
-            onClick={onOpenShow}
-            style={{ marginBottom: 8 }}
-          >
-            🎉 مشاهدة حفل إعلان الفائزين
-          </button>
-        ) : null}
-        <input
-          id="who"
-          maxLength={24}
-          placeholder="اكتب اسمك"
-          aria-label="اسمك"
-          disabled={busy}
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && submit()}
-        />
-        <button id="enter" type="button" disabled={busy} onClick={submit}>
-          {busy ? 'جاري الدخول...' : 'ادخل الحفل'}
-        </button>
-        {err ? (
-          <div id="err" role="alert">
-            {err}
-          </div>
-        ) : null}
+        {isOver ? (
+          <>
+            {onOpenShow ? (
+              <button
+                id="enter"
+                type="button"
+                onClick={onOpenShow}
+                style={{ marginBottom: 8 }}
+              >
+                🎉 إعادة مشاهدة حفل الفائزين
+              </button>
+            ) : null}
+            {onBrowseArchive ? (
+              <button
+                type="button"
+                className="gate-archive-btn"
+                onClick={onBrowseArchive}
+              >
+                🏆 تصفح ذكرى الأبطال والمرشحين
+              </button>
+            ) : null}
+          </>
+        ) : (
+          <>
+            <input
+              id="who"
+              maxLength={24}
+              placeholder="اكتب اسمك"
+              aria-label="اسمك"
+              disabled={busy}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && submit()}
+            />
+            <button id="enter" type="button" disabled={busy} onClick={submit}>
+              {busy ? 'جاري الدخول...' : 'ادخل الحفل'}
+            </button>
+            {err ? (
+              <div id="err" role="alert">
+                {err}
+              </div>
+            ) : null}
+          </>
+        )}
       </div>
     </section>
   );

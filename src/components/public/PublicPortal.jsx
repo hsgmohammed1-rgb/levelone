@@ -17,6 +17,7 @@ import { CurtainWipe } from '../CurtainWipe';
 import { FireworksCanvas, triggerBurst } from '../FireworksCanvas';
 import { CategoryStageTrophy, CategoryWatermark, FlatTrophy, TrophyDefs } from '../Trophy3D';
 import { ActionButtons } from './ActionButtons';
+import { ModAvatar } from './Avatar';
 import { CountdownModal, FinaleModal } from './CountdownFinaleModal';
 import { GateView } from './GateView';
 import { LocalShowTester } from './LocalShowTester';
@@ -118,6 +119,7 @@ export function PublicPortal() {
   const [loadingShowData, setLoadingShowData] = useState(false);
   const [showDataError, setShowDataError] = useState('');
   const [forceLocalShow, setForceLocalShow] = useState(false);
+  const [archiveBrowse, setArchiveBrowse] = useState(false);
   const userDismissedShowRef = useRef(false);
   const isLocalDev =
     import.meta.env.DEV &&
@@ -685,6 +687,12 @@ export function PublicPortal() {
     document.documentElement.style.setProperty('--c', CATEGORIES[catIdx]?.[4] || '#ff6a13');
   }, [catIdx]);
 
+  useEffect(() => {
+    document.title = isOver
+      ? 'ذكرى حفل جوائز مودات لفل ون 2026 🏆'
+      : 'حفل جوائز مودات لفل ون 2026';
+  }, [isOver]);
+
   // Listen to #mod/<slug> hash routing OR /m/<slug> path routing
   useEffect(() => {
     const syncHash = () => {
@@ -1023,7 +1031,7 @@ export function PublicPortal() {
     setProfileSlug('');
   };
 
-  const categoryMods = sortModsForCategory(
+  const rawCategoryMods = sortModsForCategory(
     mods.filter(
       (m) =>
         !m.is_hidden &&
@@ -1033,6 +1041,23 @@ export function PublicPortal() {
     ),
     catIdx
   );
+  const catWinners = isOver
+    ? publicWinners.filter((w) => Number(w.category_id) === catIdx)
+    : [];
+  const winnerMap = new Map();
+  for (const w of catWinners) {
+    winnerMap.set(Number(w.mod_id), w);
+  }
+  const categoryMods =
+    isOver && catWinners.length
+      ? [...rawCategoryMods].sort((a, b) => {
+          const aw = winnerMap.has(Number(a.id)) || catWinners.some((w) => w.mod_name === a.name);
+          const bw = winnerMap.has(Number(b.id)) || catWinners.some((w) => w.mod_name === b.name);
+          if (aw !== bw) return aw ? -1 : 1;
+          return 0;
+        })
+      : rawCategoryMods;
+  const canBrowseApp = hasValidIdentity || (isOver && archiveBrowse);
   const elevatedCanvas = Boolean(thanksData || (showReveal && isOver));
 
   if (accessBlock) {
@@ -1080,7 +1105,7 @@ export function PublicPortal() {
         </>
       ) : null}
 
-      {!hasValidIdentity && !isShowingFinale ? (
+      {!canBrowseApp && !isShowingFinale ? (
         resolvingGate || !settingsLoaded ? (
           <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', color: '#ffd76a', fontFamily: 'Lalezar, Cairo, sans-serif', fontSize: 26 }}>
             جاري التحميل...
@@ -1092,12 +1117,13 @@ export function PublicPortal() {
             notice={gateNotice}
             isOver={isOver}
             onOpenShow={openReveal}
+            onBrowseArchive={() => setArchiveBrowse(true)}
             onEnter={handleEnter}
           />
         )
       ) : null}
 
-      {hasValidIdentity ? (
+      {canBrowseApp ? (
         <>
           <div style={isShowingFinale ? { display: 'none' } : undefined}>
           {dbOffline ? (
@@ -1143,7 +1169,11 @@ export function PublicPortal() {
             <header className="pub-header">
               <img src="/logo.webp" alt="Level One" />
               <b id="hi">
-                هلا {voterName}، صوّتت {Object.keys(picks).length} من {CATEGORIES.length}
+                {isOver
+                  ? hasValidIdentity && Object.keys(picks).length > 0
+                    ? `✨ ذكرى حفل 2026 · حفظت ${Object.keys(picks).length} من ${CATEGORIES.length}`
+                    : '✨ ذكرى حفل جوائز مودات لفل ون 2026 · أرشيف الأبطال'
+                  : `هلا ${voterName}، صوّتت ${Object.keys(picks).length} من ${CATEGORIES.length}`}
               </b>
             </header>
 
@@ -1171,6 +1201,39 @@ export function PublicPortal() {
                     <CategoryStageTrophy catIdx={catIdx} />
                   </div>
 
+                  {isOver && catWinners.length ? (
+                    <div className="mem-win-wrap" aria-label="الفائز بهذه الفئة">
+                      {catWinners.map((w) => {
+                        const winMod = mods.find(
+                          (m) => Number(m.id) === Number(w.mod_id) || m.name === w.mod_name
+                        ) || {
+                          id: w.mod_id,
+                          name: w.mod_name,
+                          color: CATEGORIES[catIdx]?.[4] || '#ffd23f',
+                          img_url: '',
+                        };
+                        return (
+                          <button
+                            key={w.mod_id || w.mod_name}
+                            type="button"
+                            className="mem-win-card"
+                            style={{ '--m': CATEGORIES[catIdx]?.[4] || '#ffd23f' }}
+                            onClick={() => openModProfile(getModSlug(winMod))}
+                          >
+                            <ModAvatar mod={winMod} />
+                            <div className="mem-win-info">
+                              <small>🏆 بطل {CATEGORIES[catIdx][0]} · ذكرى 2026</small>
+                              <b>{winMod.name}</b>
+                              <span>
+                                {Number(w.total_points || 0)} نقطة · {Number(w.raw_votes || 0)} صوت
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+
                   {catIdx === 5 ? (
                     <TwoThrones pickedModName={picks[5]} onOpenProfile={openModProfile} />
                   ) : null}
@@ -1179,20 +1242,29 @@ export function PublicPortal() {
                     {loadingMods ? (
                       <p style={{ gridColumn: '1 / -1', padding: '24px 0' }}>جاري تحميل المرشحين...</p>
                     ) : categoryMods.length ? (
-                      categoryMods.map((m) => (
-                        <ModCard
-                          key={m.id}
-                          mod={m}
-                          catIdx={catIdx}
-                          pickedModName={picks[catIdx]}
-                          onVote={handleVote}
-                          onOpenProfile={openModProfile}
-                          onCopyDiscord={(dc) => {
-                            navigator.clipboard?.writeText(dc).catch(() => {});
-                            setStatusMsg('يوزر دسكورد: ' + dc);
-                          }}
-                        />
-                      ))
+                      categoryMods.map((m) => {
+                        const winEntry =
+                          winnerMap.get(Number(m.id)) ||
+                          catWinners.find((w) => w.mod_name === m.name);
+                        return (
+                          <ModCard
+                            key={m.id}
+                            mod={m}
+                            catIdx={catIdx}
+                            pickedModName={picks[catIdx]}
+                            isOver={isOver}
+                            isVotingClosed={isVotingClosed}
+                            isWinner={Boolean(winEntry)}
+                            winnerPoints={Number(winEntry?.total_points || 0)}
+                            onVote={handleVote}
+                            onOpenProfile={openModProfile}
+                            onCopyDiscord={(dc) => {
+                              navigator.clipboard?.writeText(dc).catch(() => {});
+                              setStatusMsg('يوزر دسكورد: ' + dc);
+                            }}
+                          />
+                        );
+                      })
                     ) : (
                       <p style={{ gridColumn: '1 / -1' }}>ما في مرشحين بهالفئة لسا</p>
                     )}
@@ -1204,6 +1276,7 @@ export function PublicPortal() {
                 onPrev={() => goCategory(catIdx - 1)}
                 onNext={() => goCategory(catIdx + 1)}
                 onReveal={openReveal}
+                isOver={isOver}
               />
 
               <div id="msg" role="status">
@@ -1211,18 +1284,28 @@ export function PublicPortal() {
               </div>
             </section>
 
-            <button id="rqb" type="button" onClick={() => setShowRequest(true)}>
-              <span className="in">
-                <span className="med">
-                  <AppIcon name="add" />
+            {isOver || isVotingClosed ? (
+              <div className="mem-archive-banner">
+                <b>✨ ذكرى حفل جوائز مودات لفل ون 2026</b>
+                <span>تم إغلاق التصويت وحفظ جميع النتائج والأبطال للذكرى</span>
+                <button type="button" onClick={openReveal}>
+                  🎉 إعادة عرض حفل الفائزين
+                </button>
+              </div>
+            ) : (
+              <button id="rqb" type="button" onClick={() => setShowRequest(true)}>
+                <span className="in">
+                  <span className="med">
+                    <AppIcon name="add" />
+                  </span>
+                  <span className="tx">
+                    <b>طلبات المودات</b>
+                    <small>انضم للترشيح أو عدّل بياناتك وصورتك من Kick أو X</small>
+                  </span>
+                  <AppIcon name="go" />
                 </span>
-                <span className="tx">
-                  <b>طلبات المودات</b>
-                  <small>انضم للترشيح أو عدّل بياناتك وصورتك من Kick أو X</small>
-                </span>
-                <AppIcon name="go" />
-              </span>
-            </button>
+              </button>
+            )}
 
             <button id="sp" type="button" onClick={() => setShowSupport(true)}>
               🎧 الدعم الفني
@@ -1245,7 +1328,7 @@ export function PublicPortal() {
             />
           ) : null}
 
-          {rejectedNotice && !showRequest ? (
+          {hasValidIdentity && rejectedNotice && !showRequest ? (
             <div className="ov" role="alertdialog" aria-modal="true" aria-label="إشعار رفض الطلب">
               <div className="box vm en rej-modal">
                 <div className="med rej-med">
@@ -1303,7 +1386,7 @@ export function PublicPortal() {
             />
           ) : null}
 
-          {unreadNotifs.length ? (
+          {hasValidIdentity && unreadNotifs.length ? (
             <div className="pub-notif-stack" role="region" aria-live="polite" aria-label="إشعارات الإدارة">
               {unreadNotifs.map((m) => (
                 <div className={`pub-notif-card ${m.is_direct ? 'is-direct' : ''}`} key={m.id}>

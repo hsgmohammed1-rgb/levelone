@@ -1307,3 +1307,128 @@ h1, h2, h3, button {
     animation: none;
   }
 }
+
+/* Commemorative 2026 Memory Archive Mode */
+.gate-archive-btn {
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 18px;
+  border-radius: 999px;
+  border: 1.5px solid #ffd23f88;
+  background: rgba(28, 12, 5, 0.85);
+  color: #ffe9a8;
+  font: 800 15px Cairo, sans-serif;
+  cursor: pointer;
+  transition: transform 0.2s, border-color 0.2s, background 0.2s;
+}
+.gate-archive-btn:hover {
+  transform: translateY(-2px);
+  border-color: #ffd23f;
+  background: rgba(45, 20, 8, 0.95);
+}
+
+.mem-win-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+  margin: 0 auto 22px;
+  max-width: 780px;
+}
+.mem-win-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 18px;
+  border-radius: 22px;
+  border: 2px solid #ffd23f;
+  background: linear-gradient(155deg, color-mix(in srgb, var(--m) 24%, #1b0c05), #0e0603);
+  box-shadow: 0 0 32px color-mix(in srgb, var(--m) 40%, #ffd23f33), inset 0 1px 0 #fff4;
+  color: #fff4e0;
+  cursor: pointer;
+  text-align: start;
+  transition: transform 0.22s, box-shadow 0.22s;
+}
+.mem-win-card:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 0 42px #ffd23f66;
+}
+.mem-win-card .av {
+  width: 64px;
+  height: 64px;
+  font-size: 28px;
+  border-color: #ffd23f;
+  box-shadow: 0 0 18px #ffd23f88;
+}
+.mem-win-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.mem-win-info small {
+  font: 800 12px Cairo, sans-serif;
+  color: #ffd76a;
+}
+.mem-win-info b {
+  font: 400 28px / 1.15 Lalezar, Cairo, sans-serif;
+  color: #fff;
+}
+.mem-win-info span {
+  font: 800 13px Cairo, sans-serif;
+  color: #f3c88b;
+}
+
+.mc.win-card {
+  border-color: #ffd23f;
+  box-shadow: 0 0 34px color-mix(in srgb, var(--m) 55%, #ffd23f66);
+}
+.mc-win-badge {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 4;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #ffe58a, #ffb02e);
+  color: #2a0f00;
+  font: 800 12px Cairo, sans-serif;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+}
+
+.mem-archive-banner {
+  width: min(560px, calc(100% - 24px));
+  margin: 22px auto 12px;
+  padding: 18px 20px;
+  border-radius: 22px;
+  border: 1.5px solid #ffd23f66;
+  background: linear-gradient(160deg, rgba(40, 18, 6, 0.88), rgba(14, 6, 3, 0.94));
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5), inset 0 1px 0 #fff2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+}
+.mem-archive-banner b {
+  font: 400 24px Lalezar, Cairo, sans-serif;
+  color: #ffd76a;
+}
+.mem-archive-banner span {
+  font: 700 13.5px Cairo, sans-serif;
+  color: #f3c88b;
+}
+.mem-archive-banner button {
+  margin-top: 6px;
+  padding: 9px 22px;
+  border-radius: 999px;
+  border: 0;
+  background: linear-gradient(135deg, #ffe58a, #ff7a1a);
+  color: #260d00;
+  font: 800 14px Cairo, sans-serif;
+  cursor: pointer;
+  box-shadow: 0 6px 20px #ff7a1a55;
+  transition: transform 0.2s;
+}
+.mem-archive-banner button:hover {
+  transform: scale(1.04);
+}
