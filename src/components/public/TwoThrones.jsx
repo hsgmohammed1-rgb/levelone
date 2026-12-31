@@ -11,7 +11,7 @@ function escapeXml(str) {
   }[c]));
 }
 
-function buildThroneSvgMarkup(p, o) {
+export function buildThroneSvgMarkup(p, o) {
   const flip = (s) => s + `<g transform="matrix(-1 0 0 1 600 0)">${s}</g>`;
   const P = (d, f, s = '#3b1600', w = 3) =>
     `<path d="${d}" fill="${f}" stroke="${s}" stroke-width="${w}" stroke-linejoin="round"/>`;

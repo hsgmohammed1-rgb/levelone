@@ -1326,6 +1326,196 @@ begin
 end;
 $$;
 
+-- D2. Full public ceremony dataset ONLY AFTER end_at or results_published = true (NEVER leaks early!)
+drop function if exists public.get_public_show_data();
+create or replace function public.get_public_show_data()
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_end timestamptz;
+  v_pub boolean;
+  v_total_accounts bigint;
+  v_total_picks bigint;
+  v_total_points bigint;
+  v_streamer_voters bigint;
+  v_completed_all bigint;
+  v_rankings jsonb;
+  v_best jsonb;
+  v_duel jsonb;
+begin
+  select end_at, results_published into v_end, v_pub from public.app_settings where id = 1;
+  if not coalesce(v_pub, false) and now() < v_end then
+    return null;
+  end if;
+
+  select
+    count(distinct v.voter_token),
+    count(*)
+  into v_total_accounts, v_total_picks
+  from public.votes v;
+
+  select count(distinct v.voter_token)
+  into v_streamer_voters
+  from public.votes v
+  join public.streamer_weights sw on sw.voter_token = v.voter_token
+  where sw.weight = 5;
+
+  select count(*)
+  into v_completed_all
+  from (
+    select v.voter_token
+    from public.votes v
+    group by v.voter_token
+    having count(distinct v.category_id) >= 10
+  ) t;
+
+  with valid_votes as (
+    select
+      v.category_id as cat_id,
+      v.voter_token,
+      v.voter_name,
+      m.id as mod_id,
+      m.name as mod_name,
+      m.color as mod_color,
+      m.img_url,
+      m.banner_url,
+      coalesce(m.x_handle, '') as x_handle,
+      case when coalesce(sw.weight, 1) = 5 then 5 else 1 end as w
+    from public.votes v
+    join public.mods m on m.id = v.mod_id
+    left join public.streamer_weights sw on sw.voter_token = v.voter_token
+    where m.is_hidden = false
+      and v.category_id = any(m.categories)
+  ),
+  cat_totals as (
+    select cat_id, count(*)::bigint as cat_total_votes
+    from valid_votes
+    group by cat_id
+  ),
+  mod_scores as (
+    select
+      vv.cat_id,
+      vv.mod_id,
+      vv.mod_name,
+      vv.mod_color,
+      vv.img_url,
+      vv.banner_url,
+      vv.x_handle,
+      count(*)::bigint as n,
+      sum(vv.w)::bigint as p,
+      count(*) filter (where vv.w = 5)::bigint as streamer_count,
+      count(*) filter (where vv.w <> 5)::bigint as fans_total,
+      coalesce((
+        array_agg(vv.voter_name order by vv.voter_token) filter (where vv.w <> 5 and length(trim(vv.voter_name)) > 0)
+      )[1:80], array[]::text[]) as fans
+    from valid_votes vv
+    group by vv.cat_id, vv.mod_id, vv.mod_name, vv.mod_color, vv.img_url, vv.banner_url, vv.x_handle
+  ),
+  cat_arrays as (
+    select
+      gs.cat_id,
+      coalesce((
+        select jsonb_agg(
+          jsonb_build_object(
+            'm', jsonb_build_object(
+              'id', ms.mod_id,
+              'name', ms.mod_name,
+              'color', ms.mod_color,
+              'img_url', ms.img_url,
+              'banner_url', ms.banner_url,
+              'x_handle', ms.x_handle
+            ),
+            'c', ms.cat_id,
+            'n', ms.n,
+            'p', ms.p,
+            'streamerCount', ms.streamer_count,
+            'fansTotal', ms.fans_total,
+            'fans', to_jsonb(ms.fans),
+            'catTotalVotes', coalesce(ct.cat_total_votes, ms.n)
+          )
+          order by ms.p desc, ms.n desc, ms.mod_name asc
+        )
+        from mod_scores ms
+        left join cat_totals ct on ct.cat_id = ms.cat_id
+        where ms.cat_id = gs.cat_id
+      ), '[]'::jsonb) as arr
+    from generate_series(0, 9) as gs(cat_id)
+  )
+  select
+    jsonb_agg(ca.arr order by ca.cat_id),
+    coalesce((select sum(ms.p) from mod_scores ms), 0)
+  into v_rankings, v_total_points
+  from cat_arrays ca;
+
+  with valid_votes as (
+    select
+      m.id as mod_id,
+      m.name as mod_name,
+      m.color as mod_color,
+      m.img_url,
+      m.banner_url,
+      coalesce(m.x_handle, '') as x_handle,
+      case when coalesce(sw.weight, 1) = 5 then 5 else 1 end as w
+    from public.votes v
+    join public.mods m on m.id = v.mod_id
+    left join public.streamer_weights sw on sw.voter_token = v.voter_token
+    where m.is_hidden = false
+      and v.category_id = any(m.categories)
+  ),
+  agg as (
+    select
+      mod_id, mod_name, mod_color, img_url, banner_url, x_handle,
+      count(*)::bigint as n,
+      sum(w)::bigint as p
+    from valid_votes
+    group by mod_id, mod_name, mod_color, img_url, banner_url, x_handle
+    order by p desc, n desc
+    limit 5
+  )
+  select coalesce(jsonb_agg(
+    jsonb_build_object(
+      'm', jsonb_build_object(
+        'id', mod_id,
+        'name', mod_name,
+        'color', mod_color,
+        'img_url', img_url,
+        'banner_url', banner_url,
+        'x_handle', x_handle
+      ),
+      'n', n,
+      'p', p
+    )
+    order by p desc, n desc
+  ), '[]'::jsonb)
+  into v_best
+  from agg;
+
+  select (
+    select jsonb_build_array(elem->0, elem->1)
+    from jsonb_array_elements(v_rankings) as elem
+    where jsonb_array_length(elem) >= 2 and coalesce((elem->0->>'p')::bigint, 0) > 0
+    order by (coalesce((elem->0->>'p')::bigint, 0) - coalesce((elem->1->>'p')::bigint, 0)) asc
+    limit 1
+  ) into v_duel;
+
+  return jsonb_build_object(
+    'isReal', true,
+    'rankingsByCat', coalesce(v_rankings, '[]'::jsonb),
+    'best', coalesce(v_best, '[]'::jsonb),
+    'totalAccounts', coalesce(v_total_accounts, 0),
+    'totalPicks', coalesce(v_total_picks, 0),
+    'totalPoints', coalesce(v_total_points, 0),
+    'streamerVotersCount', coalesce(v_streamer_voters, 0),
+    'completedAllCount', coalesce(v_completed_all, 0),
+    'avgCatsPerVoter', case when coalesce(v_total_accounts, 0) > 0 then to_char(round((v_total_picks::numeric / v_total_accounts), 1), 'FM999990.0') else '0.0' end,
+    'duel', v_duel
+  );
+end;
+$$;
+
 -- E. Logged-in admin's own RBAC profile
 create or replace function public.get_my_admin_profile()
 returns table (
@@ -2786,6 +2976,9 @@ grant execute on function public.admin_unban_ip(uuid) to authenticated;
 
 revoke all on function public.get_public_winners() from public;
 grant execute on function public.get_public_winners() to anon, authenticated;
+
+revoke all on function public.get_public_show_data() from public;
+grant execute on function public.get_public_show_data() to anon, authenticated;
 
 revoke all on function public.get_my_admin_profile() from public;
 grant execute on function public.get_my_admin_profile() to authenticated;

@@ -19,6 +19,7 @@ import { CategoryStageTrophy, CategoryWatermark, FlatTrophy, TrophyDefs } from '
 import { ActionButtons } from './ActionButtons';
 import { CountdownModal, FinaleModal } from './CountdownFinaleModal';
 import { GateView } from './GateView';
+import { LocalShowTester } from './LocalShowTester';
 import { ModCard } from './ModCard';
 import { ModProfileModal } from './ModProfileModal';
 import { ModRequestModal } from './ModRequestModal';
@@ -106,9 +107,22 @@ export function PublicPortal() {
   const [showSupport, setShowSupport] = useState(false);
   const [showReveal, setShowReveal] = useState(false);
   const [publicWinners, setPublicWinners] = useState([]);
+  const [publicShowData, setPublicShowData] = useState(null);
   const [unreadNotifs, setUnreadNotifs] = useState([]);
   const [rejectedNotice, setRejectedNotice] = useState(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [localEndAtMs, setLocalEndAtMs] = useState(null);
+  const [localShowData, setLocalShowData] = useState(null);
+  const [loadingShowData, setLoadingShowData] = useState(false);
+  const [showDataError, setShowDataError] = useState('');
+  const [forceLocalShow, setForceLocalShow] = useState(false);
+  const isLocalDev =
+    import.meta.env.DEV &&
+    typeof window !== 'undefined' &&
+    (/^(localhost|127\.0\.0\.1|\[::1\]|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)$/i.test(
+      window.location.hostname
+    ) ||
+      window.location.hostname.endsWith('.local'));
   const prevIsOverRef = useRef(null);
   const knownMsgIdsRef = useRef(new Set());
   const skipNextAutoLoadRef = useRef(false);
@@ -133,9 +147,13 @@ export function PublicPortal() {
     setRejectedNotice(rejData);
   }, []);
 
-  const endAtMs = Date.parse(settings.end_at || DEFAULT_END_AT) || Date.parse(DEFAULT_END_AT);
+  const realEndAtMs = Date.parse(settings.end_at || DEFAULT_END_AT) || Date.parse(DEFAULT_END_AT);
+  const endAtMs = isLocalDev && localEndAtMs != null ? localEndAtMs : realEndAtMs;
   const isVotingClosed = !settings.voting_open || nowMs >= endAtMs;
-  const isOver = Boolean(settings.results_published) || nowMs >= endAtMs;
+  const isOver =
+    isLocalDev && localEndAtMs != null
+      ? nowMs >= localEndAtMs
+      : Boolean(settings.results_published) || nowMs >= endAtMs;
 
   const forceLogoutToGate = useCallback((notice = '') => {
     clearStoredVoterAuth();
@@ -541,33 +559,106 @@ export function PublicPortal() {
     };
   }, [loadPublicData, fetchMessagesOnly, hasValidIdentity, voterToken]);
 
+  const isShowingFinale = Boolean(showReveal && (isOver || forceLocalShow));
+
   // Live 1-second clock watcher so exact scheduled time triggers reveal immediately across all views
   useEffect(() => {
+    if (isShowingFinale) return;
     const id = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(id);
+  }, [isShowingFinale]);
+
+  const handleCloseShow = useCallback(() => {
+    setShowReveal(false);
+    setForceLocalShow(false);
+  }, []);
+
+  const loadLocalShowData = useCallback(
+    async (fresh = false) => {
+      if (!isLocalDev) return null;
+      setLoadingShowData(true);
+      setShowDataError('');
+      try {
+        const res = await fetch(`/api/local-show-data${fresh ? '?fresh=1' : ''}`);
+        const json = await res.json();
+        if (!res.ok || !json?.ok || !json?.dataset) {
+          throw new Error(json?.error || `HTTP ${res.status}`);
+        }
+        setLocalShowData(json.dataset);
+        return json.dataset;
+      } catch (e) {
+        setShowDataError(String(e?.message || e));
+        return null;
+      } finally {
+        setLoadingShowData(false);
+      }
+    },
+    [isLocalDev]
+  );
+
+  useEffect(() => {
+    if (isLocalDev) {
+      loadLocalShowData(false);
+    }
+  }, [isLocalDev, loadLocalShowData]);
+
+  const fetchRealShowResults = useCallback(async () => {
+    const [showRes, winRes] = await Promise.all([
+      supabase.rpc('get_public_show_data').then((r) => r, () => ({ data: null })),
+      supabase.rpc('get_public_winners').then((r) => r, () => ({ data: null })),
+    ]);
+    const hasShow = Boolean(showRes?.data && Array.isArray(showRes.data.rankingsByCat));
+    const hasWin = Array.isArray(winRes?.data) && winRes.data.length > 0;
+    if (hasShow) {
+      setPublicShowData(showRes.data);
+    }
+    if (Array.isArray(winRes?.data)) {
+      setPublicWinners(winRes.data);
+    }
+    return { hasShow, hasWin };
   }, []);
 
   // Fetch winners & auto-open FinaleModal across all views the instant timer finishes or admin announces
   useEffect(() => {
-    if (!hasValidIdentity || !isSupabaseConfigured) {
-      prevIsOverRef.current = isOver;
-      return;
-    }
-
     const wasOver = prevIsOverRef.current;
     prevIsOverRef.current = isOver;
 
+    if (isLocalDev && wasOver === false && isOver) {
+      loadLocalShowData(false);
+      setForceLocalShow(true);
+      setShowReveal(true);
+    }
+
+    if (!hasValidIdentity || !isSupabaseConfigured) {
+      return;
+    }
+
+    let cancelled = false;
+    let retryTimer = null;
+
+    const loadWithSkewRetry = async (attempt = 0) => {
+      const res = await fetchRealShowResults();
+      if (cancelled) return;
+      if (wasOver === false && attempt === 0) {
+        setShowReveal(true);
+      }
+      if (!res.hasShow && attempt < 5) {
+        retryTimer = setTimeout(() => loadWithSkewRetry(attempt + 1), 1500);
+      }
+    };
+
     if (isOver) {
-      supabase.rpc('get_public_winners').then(({ data }) => {
-        if (Array.isArray(data)) setPublicWinners(data);
-        if (wasOver === false) {
-          setShowReveal(true);
-        }
-      });
+      loadWithSkewRetry(0);
     } else if (wasOver === true && !isOver) {
       setPublicWinners([]);
+      setPublicShowData(null);
     }
-  }, [hasValidIdentity, isOver]);
+
+    return () => {
+      cancelled = true;
+      if (retryTimer) clearTimeout(retryTimer);
+    };
+  }, [hasValidIdentity, isOver, isLocalDev, loadLocalShowData, fetchRealShowResults]);
 
   // Update category accent CSS var
   useEffect(() => {
@@ -886,12 +977,13 @@ export function PublicPortal() {
   );
 
   const openReveal = useCallback(async () => {
-    if (isOver) {
-      const { data } = await supabase.rpc('get_public_winners');
-      if (Array.isArray(data)) setPublicWinners(data);
+    if (isLocalDev && (isOver || forceLocalShow)) {
+      if (!localShowData) await loadLocalShowData(false);
+    } else if (isOver) {
+      await fetchRealShowResults();
     }
     setShowReveal(true);
-  }, [isOver]);
+  }, [isOver, isLocalDev, forceLocalShow, localShowData, loadLocalShowData, fetchRealShowResults]);
 
   const openModProfile = (slug) => {
     const clean = encodeURIComponent(String(slug || '').trim());
@@ -955,14 +1047,18 @@ export function PublicPortal() {
   return (
     <div className="pub-root">
       <TrophyDefs />
-      <div className="pub-bg" />
-      <div className="pub-floor" />
-      <i className="pub-beam" style={{ '--x': '-5%' }} />
-      <i className="pub-beam" style={{ '--x': '70%', animationDelay: '-3s' }} />
-      <FireworksCanvas elevated={elevatedCanvas} />
-      <CurtainWipe triggerId={wipeTick} />
+      {!isShowingFinale ? (
+        <>
+          <div className="pub-bg" />
+          <div className="pub-floor" />
+          <i className="pub-beam" style={{ '--x': '-5%' }} />
+          <i className="pub-beam" style={{ '--x': '70%', animationDelay: '-3s' }} />
+          <FireworksCanvas elevated={elevatedCanvas} />
+          <CurtainWipe triggerId={wipeTick} />
+        </>
+      ) : null}
 
-      {!hasValidIdentity ? (
+      {!hasValidIdentity && !isShowingFinale ? (
         resolvingGate ? (
           <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', color: '#ffd76a', fontFamily: 'Lalezar, Cairo, sans-serif', fontSize: 26 }}>
             جاري التحقق من الحساب...
@@ -979,6 +1075,7 @@ export function PublicPortal() {
 
       {hasValidIdentity ? (
         <>
+          <div style={isShowingFinale ? { display: 'none' } : undefined}>
           {dbOffline ? (
             <div
               style={{
@@ -1107,6 +1204,7 @@ export function PublicPortal() {
               🎧 الدعم الفني
             </button>
           </div>
+          </div>
 
           {profileSlug ? (
             <ModProfileModal
@@ -1182,12 +1280,22 @@ export function PublicPortal() {
           ) : null}
 
           {showReveal ? (
-            isOver ? (
-              <FinaleModal mods={mods} winners={publicWinners} onClose={() => setShowReveal(false)} />
+            isOver || forceLocalShow ? (
+              <FinaleModal
+                mods={mods}
+                winners={publicWinners}
+                showData={isLocalDev ? (localShowData || publicShowData) : publicShowData}
+                onClose={handleCloseShow}
+              />
             ) : (
               <CountdownModal
                 endAtMs={endAtMs}
-                onFinished={openReveal}
+                onFinished={() => {
+                  if (isLocalDev && !localShowData) loadLocalShowData(false);
+                  if (!isLocalDev) fetchRealShowResults();
+                  setShowReveal(true);
+                  if (isLocalDev) setForceLocalShow(true);
+                }}
                 onClose={() => setShowReveal(false)}
               />
             )
@@ -1226,6 +1334,59 @@ export function PublicPortal() {
             </div>
           ) : null}
         </>
+      ) : null}
+
+      {import.meta.env.DEV && isLocalDev && showReveal && !hasValidIdentity ? (
+        isOver || forceLocalShow ? (
+          <FinaleModal
+            mods={mods}
+            winners={publicWinners}
+            showData={localShowData}
+            onClose={handleCloseShow}
+          />
+        ) : (
+          <CountdownModal
+            endAtMs={endAtMs}
+            onFinished={() => {
+              if (!localShowData) loadLocalShowData(false);
+              setShowReveal(true);
+              setForceLocalShow(true);
+            }}
+            onClose={() => setShowReveal(false)}
+          />
+        )
+      ) : null}
+
+      {import.meta.env.DEV && isLocalDev ? (
+        <LocalShowTester
+          localEndAtMs={localEndAtMs}
+          realEndAtMs={realEndAtMs}
+          nowMs={nowMs}
+          localShowData={localShowData}
+          loadingShowData={loadingShowData}
+          showDataError={showDataError}
+          onRefreshShowData={() => loadLocalShowData(true)}
+          onSetLocalEndAt={(val) => {
+            setLocalEndAtMs(val);
+            if (val != null && val <= Date.now()) {
+              if (!localShowData) loadLocalShowData(false);
+              setForceLocalShow(true);
+              setShowReveal(true);
+            }
+          }}
+          onOpenCountdown={() => {
+            setForceLocalShow(false);
+            if (localEndAtMs == null || localEndAtMs <= Date.now()) {
+              setLocalEndAtMs(Date.now() + 10000);
+            }
+            setShowReveal(true);
+          }}
+          onOpenShowNow={async () => {
+            if (!localShowData) await loadLocalShowData(false);
+            setForceLocalShow(true);
+            setShowReveal(true);
+          }}
+        />
       ) : null}
     </div>
   );
