@@ -241,12 +241,13 @@ function hexToHueSat(hex) {
   return [hue, sat];
 }
 
-function getShareHref(mod, k, catIdx) {
+function getShareHref(mod, k, catIdx, isTie = false) {
   const h = String(mod.x_handle || '')
     .replace(/^https?:\/\/(www\.)?(x|twitter)\.com\/?/, '')
     .replace(/^@/, '');
   const tag = /^\w{1,15}$/.test(h) ? `@${h}` : `#${String(mod.name || '').replace(/\s+/g, '_')}`;
-  const text = `مبروك ${tag} المركز ${['الأول', 'الثاني', 'الثالث'][k]} في «${CATEGORIES[catIdx]?.[0] || ''}» بحفل توزيع جوائز صنّاع الترفيه Level One`;
+  const place = isTie && k === 0 ? 'الأول (بالتعادل)' : ['الأول', 'الثاني', 'الثالث'][k];
+  const text = `مبروك ${tag} المركز ${place} في «${CATEGORIES[catIdx]?.[0] || ''}» بحفل توزيع جوائز صنّاع الترفيه Level One`;
   return `https://x.com/intent/tweet?text=${encodeURIComponent(text)}`;
 }
 
@@ -767,12 +768,23 @@ export const WinnersShowModal = React.memo(function WinnersShowModal({
         return;
       }
 
-      // 3rd and 2nd place solo slides (when present)
-      [2, 1].forEach((k) => {
-        if (!r[k]) return;
-        const item = r[k];
+      const topPts = r[0].p;
+      const coChamps = r.filter((x) => x.p === topPts);
+      const others = r.filter((x) => x.p < topPts);
+      const hasTie = coChamps.length >= 2;
+
+      // Solo rank slides before Champion Ceremony:
+      // If 1st place is tied between 2+ mods, next ranked mod is 3rd place (skip fake 2nd place)
+      const soloRanks = hasTie
+        ? (others[0] ? [{ item: others[0], k: 2 }] : [])
+        : [
+            ...(others[1] ? [{ item: others[1], k: 2 }] : []),
+            ...(others[0] ? [{ item: others[0], k: 1 }] : []),
+          ];
+
+      soloRanks.forEach(({ item, k }) => {
         out.push({
-          id: `cat-${c}-rank-${k}`,
+          id: `cat-${c}-rank-${k}-${item.m.name}`,
           hue,
           sat,
           ms: 3800,
@@ -800,72 +812,126 @@ export const WinnersShowModal = React.memo(function WinnersShowModal({
         });
       });
 
-      // 1st place Champion Ceremony
-      const a = r[0];
+      // 1st place Champion Ceremony (supports both single winner and co-champions tie)
+      const a = coChamps[0];
       const catTotalVotes = Number(a.catTotalVotes || r.reduce((t, v) => t + v.n, 0));
       const pct = catTotalVotes ? Math.round((a.n / catTotalVotes) * 100) : 0;
-      const fans = Array.isArray(a.fans) ? a.fans : [];
-      const fansTotal = a.fansTotal != null ? Number(a.fansTotal) : fans.length;
-      const fanSlice = fans.slice(0, 60);
+      const mergedFans = hasTie
+        ? Array.from(new Set(coChamps.flatMap((x) => (Array.isArray(x.fans) ? x.fans : []))))
+        : Array.isArray(a.fans)
+          ? a.fans
+          : [];
+      const fansTotal = hasTie
+        ? coChamps.reduce((s, x) => s + (x.fansTotal != null ? Number(x.fansTotal) : (x.fans || []).length), 0)
+        : a.fansTotal != null
+          ? Number(a.fansTotal)
+          : mergedFans.length;
+      const fanSlice = mergedFans.slice(0, 60);
       const stCount = a.streamerCount;
+      const sameVotes = coChamps.every((x) => x.n === a.n);
+      const sameStreamers = coChamps.every((x) => x.streamerCount === a.streamerCount);
 
       out.push({
         id: `cat-${c}-champ`,
         hue,
         sat,
         isChamp: true,
-        ms: Math.min(40000, 12000 + Math.max(0, (stCount || 0) - 6) * 300),
+        ms: Math.min(40000, (hasTie ? 14000 : 12000) + Math.max(0, (stCount || 0) - 6) * 300),
         fw: 6,
         bg: <MotifsBg catIdx={c} />,
         render: () => (
-          <div className="champ win" style={{ '--m': cat[4], '--d2': cat[6] }}>
+          <div className={`champ win${hasTie ? ' co-win' : ''}`} style={{ '--m': cat[4], '--d2': cat[6] }}>
             <CeremonyScene catIdx={c} />
             <div className="info">
-              <p className="sub up">الفائز بجائزة</p>
+              <p className="sub up">{hasTie ? 'الفائزان بالتعادل بجائزة' : 'الفائز بجائزة'}</p>
               <h2 className="up" style={{ '--d': '.2s' }}>
                 {cat[0]}
               </h2>
-              <div className="flip">
-                <div className="face">
-                  <ShowAvatar mod={a.m} />
-                </div>
-                <div className="face bk2">
-                  <svg viewBox="0 0 100 100">
-                    <path
-                      d={starD(50, 52, 34, 15)}
-                      fill="url(#gold)"
-                      stroke={INK}
-                      strokeWidth="3"
-                      strokeLinejoin="round"
-                    />
-                    <text x="50" y="64" fontFamily="Lalezar" fontSize="30" textAnchor="middle" fill="#4a2400">
-                      ؟
-                    </text>
-                  </svg>
-                </div>
-              </div>
-              <h1 className="slam">{a.m.name}</h1>
+
+              {hasTie ? (
+                <>
+                  <div className="co-flips">
+                    {coChamps.map((ch) => (
+                      <div key={ch.m.id || ch.m.name} className="flip">
+                        <div className="face">
+                          <ShowAvatar mod={ch.m} />
+                        </div>
+                        <div className="face bk2">
+                          <svg viewBox="0 0 100 100">
+                            <path
+                              d={starD(50, 52, 34, 15)}
+                              fill="url(#gold)"
+                              stroke={INK}
+                              strokeWidth="3"
+                              strokeLinejoin="round"
+                            />
+                            <text x="50" y="64" fontFamily="Lalezar" fontSize="30" textAnchor="middle" fill="#4a2400">
+                              ؟
+                            </text>
+                          </svg>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="co-names">
+                    {coChamps.map((ch, ci) => (
+                      <React.Fragment key={ch.m.id || ch.m.name}>
+                        {ci > 0 ? <span className="co-amp">&amp;</span> : null}
+                        <h1 className="slam">{ch.m.name}</h1>
+                      </React.Fragment>
+                    ))}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="flip">
+                    <div className="face">
+                      <ShowAvatar mod={a.m} />
+                    </div>
+                    <div className="face bk2">
+                      <svg viewBox="0 0 100 100">
+                        <path
+                          d={starD(50, 52, 34, 15)}
+                          fill="url(#gold)"
+                          stroke={INK}
+                          strokeWidth="3"
+                          strokeLinejoin="round"
+                        />
+                        <text x="50" y="64" fontFamily="Lalezar" fontSize="30" textAnchor="middle" fill="#4a2400">
+                          ؟
+                        </text>
+                      </svg>
+                    </div>
+                  </div>
+                  <h1 className="slam">{a.m.name}</h1>
+                </>
+              )}
+
               <p className="sub up" style={{ '--d': '3.2s' }}>
-                {cat[1]}
+                {hasTie ? `${cat[1]} · تعادل في المركز الأول` : cat[1]}
               </p>
               <div className="nums">
                 <div className="c up" style={{ '--d': '3.3s' }}>
                   <span className="big">
-                    <AnimatedNumber value={a.n} />
+                    {hasTie && !sameVotes ? coChamps.map((x) => x.n).join(' / ') : <AnimatedNumber value={a.n} />}
                   </span>
-                  تصويت له
+                  {hasTie ? 'تصويت لكل منهما' : 'تصويت له'}
                 </div>
                 {stCount !== null && stCount !== undefined ? (
                   <>
                     <div className="c up hot" style={{ '--d': '3.45s' }}>
                       <span className="big">
-                        <AnimatedNumber value={stCount} />
+                        {hasTie && !sameStreamers ? (
+                          coChamps.map((x) => x.streamerCount).join(' / ')
+                        ) : (
+                          <AnimatedNumber value={stCount} />
+                        )}
                       </span>
-                      تصويت ستريمر له
+                      {hasTie ? 'ستريمر لكل منهما' : 'تصويت ستريمر له'}
                     </div>
                     <div className="c up" style={{ '--d': '3.6s' }}>
                       <span className="big">{pct}%</span>
-                      نسبة التصويت
+                      {hasTie ? 'نسبة كل منهما' : 'نسبة التصويت'}
                     </div>
                   </>
                 ) : (
@@ -883,17 +949,25 @@ export const WinnersShowModal = React.memo(function WinnersShowModal({
                   </>
                 )}
               </div>
-              <div className="up" style={{ '--d': '4s' }}>
-                <a className="x" target="_blank" rel="noopener noreferrer" href={getShareHref(a.m, 0, c)}>
-                  𝕏 انشر
-                </a>
+              <div className="up co-shares" style={{ '--d': '4s' }}>
+                {coChamps.map((ch) => (
+                  <a
+                    key={ch.m.id || ch.m.name}
+                    className="x"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    href={getShareHref(ch.m, 0, c, hasTie)}
+                  >
+                    {hasTie ? `𝕏 انشر لـ ${ch.m.name}` : '𝕏 انشر'}
+                  </a>
+                ))}
               </div>
             </div>
-            {fansTotal > 0 && fans.length > 0 ? (
+            {fansTotal > 0 && mergedFans.length > 0 ? (
               <div className="crowd up" style={{ '--d': '4.2s' }}>
                 <b>ومن الجمهور ({fansTotal})</b>
                 <div>
-                  <p style={{ '--t': `${Math.max(18, Math.min(fans.length, 60) * 1.3)}s` }}>
+                  <p style={{ '--t': `${Math.max(18, Math.min(mergedFans.length, 60) * 1.3)}s` }}>
                     {[0, 1].map((dup) => (
                       <React.Fragment key={dup}>
                         {fanSlice.map((fn, fi) => (
@@ -916,6 +990,15 @@ export const WinnersShowModal = React.memo(function WinnersShowModal({
 
       // Podium slide (if at least 2 ranked mods exist in category)
       if (r.length >= 2) {
+        const podiumItems = hasTie
+          ? [
+              ...coChamps.map((item) => ({ item, k: 0 })),
+              ...(others[0] ? [{ item: others[0], k: 2 }] : []),
+            ]
+          : [1, 0, 2].filter((k) => r[k]).map((k) => ({ item: r[k], k }));
+        const restItems = hasTie ? others.slice(1, 4) : r.slice(3, 6);
+        const startRankNum = hasTie ? coChamps.length + 2 : 4;
+
         out.push({
           id: `cat-${c}-podium`,
           hue,
@@ -927,44 +1010,39 @@ export const WinnersShowModal = React.memo(function WinnersShowModal({
             <>
               <h2 className="up">الترتيب النهائي · {cat[0]}</h2>
               <div className="pod">
-                {[1, 0, 2]
-                  .filter((k) => r[k])
-                  .map((k) => {
-                    const item = r[k];
-                    return (
-                      <div
-                        key={k}
-                        className={`col c${k}`}
-                        style={{
-                          '--p': PL[k][0],
-                          '--q': PL[k][1],
-                          '--d': `${[2.2, 1.2, 0.3][k]}s`,
-                        }}
-                      >
-                        <i className="beam" />
-                        <div className="pc up">
-                          {k === 0 ? <CrownSvg /> : null}
-                          <ShowBanner mod={item.m} />
-                          <ShowAvatar mod={item.m} />
-                          <h3>{item.m.name}</h3>
-                          <p className="pts">
-                            {item.p} <small>نقطة</small>
-                          </p>
-                          <div className="meter">
-                            <s style={{ width: `${a.p ? (item.p / a.p) * 100 : 0}%` }} />
-                          </div>
-                          <small>{item.n} مصوت</small>
-                        </div>
-                        <div className="blk" style={{ '--hh': `${[17, 12, 8][k]}vh` }}>
-                          <MedalSvg k={k} />
-                        </div>
+                {podiumItems.map(({ item, k }, idx) => (
+                  <div
+                    key={item.m.id || item.m.name}
+                    className={`col c${k}`}
+                    style={{
+                      '--p': PL[k][0],
+                      '--q': PL[k][1],
+                      '--d': `${k === 0 ? 1.2 + idx * 0.25 : [2.2, 1.2, 0.3][k]}s`,
+                    }}
+                  >
+                    <i className="beam" />
+                    <div className="pc up">
+                      {k === 0 ? <CrownSvg /> : null}
+                      <ShowBanner mod={item.m} />
+                      <ShowAvatar mod={item.m} />
+                      <h3>{item.m.name}</h3>
+                      <p className="pts">
+                        {item.p} <small>نقطة</small>
+                      </p>
+                      <div className="meter">
+                        <s style={{ width: `${a.p ? (item.p / a.p) * 100 : 0}%` }} />
                       </div>
-                    );
-                  })}
+                      <small>{item.n} مصوت</small>
+                    </div>
+                    <div className="blk" style={{ '--hh': `${[17, 12, 8][k]}vh` }}>
+                      <MedalSvg k={k} />
+                    </div>
+                  </div>
+                ))}
               </div>
-              {r.slice(3, 6).map((v, k) => (
+              {restItems.map((v, k) => (
                 <p key={v.m.name} className="pill" style={{ marginInline: 4 }}>
-                  {k + 4}. {v.m.name} · {v.p}
+                  {startRankNum + k}. {v.m.name} · {v.p}
                 </p>
               ))}
             </>
@@ -1121,7 +1199,11 @@ export const WinnersShowModal = React.memo(function WinnersShowModal({
               <div className="nx-vs">
                 <strong>VS</strong>
                 <span>أقوى منافسة: {CATEGORIES[dataset.duel[0].c][0]}</span>
-                <span>الفرق {dataset.duel[0].p - dataset.duel[1].p} نقطة</span>
+                <span>
+                  {dataset.duel[0].p === dataset.duel[1].p
+                    ? 'تعادل تام (0 فرق)!'
+                    : `الفرق ${dataset.duel[0].p - dataset.duel[1].p} نقطة`}
+                </span>
               </div>
               <div className="nx-face">
                 <ShowAvatar mod={dataset.duel[1].m} />
@@ -1216,26 +1298,64 @@ export const WinnersShowModal = React.memo(function WinnersShowModal({
         <>
           <h1 className="up">أبطال الحفل</h1>
           <div className="st hall">
-            {used.map((r, k) => (
-              <div
-                key={r[0].c}
-                className="card up"
-                style={{ '--m': safeHex(r[0].m.color), '--d': `${k * 0.2}s` }}
-              >
-                <ShowBanner mod={r[0].m} />
-                <ShowAvatar mod={r[0].m} />
-                <h3>{r[0].m.name}</h3>
-                <p>{CATEGORIES[r[0].c][0]}</p>
-                <a
-                  className="x"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  href={getShareHref(r[0].m, 0, r[0].c)}
+            {used.map((r, k) => {
+              const co = r.filter((x) => x.p === r[0].p);
+              if (co.length >= 2) {
+                return (
+                  <div
+                    key={r[0].c}
+                    className="card co-card up"
+                    style={{ '--m': safeHex(CATEGORIES[r[0].c]?.[4] || co[0].m.color), '--d': `${k * 0.2}s` }}
+                  >
+                    <div className="co-hall-bn">
+                      {co.slice(0, 2).map((ch) => (
+                        <ShowBanner key={ch.m.id || ch.m.name} mod={ch.m} />
+                      ))}
+                    </div>
+                    <div className="co-hall-avs">
+                      {co.slice(0, 2).map((ch) => (
+                        <ShowAvatar key={ch.m.id || ch.m.name} mod={ch.m} />
+                      ))}
+                    </div>
+                    <h3>{co.slice(0, 2).map((ch) => ch.m.name).join(' & ')}</h3>
+                    <p>{CATEGORIES[r[0].c][0]} (تعادل)</p>
+                    <div className="co-hall-xs">
+                      {co.slice(0, 2).map((ch) => (
+                        <a
+                          key={ch.m.id || ch.m.name}
+                          className="x"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          href={getShareHref(ch.m, 0, r[0].c, true)}
+                        >
+                          𝕏 {ch.m.name}
+                        </a>
+                      ))}
+                    </div>
+                  </div>
+                );
+              }
+              return (
+                <div
+                  key={r[0].c}
+                  className="card up"
+                  style={{ '--m': safeHex(r[0].m.color), '--d': `${k * 0.2}s` }}
                 >
-                  𝕏 انشر
-                </a>
-              </div>
-            ))}
+                  <ShowBanner mod={r[0].m} />
+                  <ShowAvatar mod={r[0].m} />
+                  <h3>{r[0].m.name}</h3>
+                  <p>{CATEGORIES[r[0].c][0]}</p>
+                  <a
+                    className="x"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    href={getShareHref(r[0].m, 0, r[0].c)}
+                  >
+                    𝕏 انشر
+                  </a>
+                </div>
+              );
+            })}
           </div>
           <h2 className="up" style={{ '--d': '2.5s' }}>
             شكراً لكم
