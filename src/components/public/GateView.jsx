@@ -3,7 +3,14 @@ import { CATEGORIES } from '../../lib/constants';
 import { Trophy3D } from '../Trophy3D';
 import { triggerBurst } from '../FireworksCanvas';
 
-export function GateView({ initialName, redirectHint = false, notice = '', onEnter }) {
+export function GateView({
+  initialName,
+  redirectHint = false,
+  notice = '',
+  isOver = false,
+  onOpenShow,
+  onEnter,
+}) {
   const [name, setName] = useState(initialName || '');
   const [err, setErr] = useState(notice || '');
   const [busy, setBusy] = useState(false);
@@ -91,6 +98,16 @@ export function GateView({ initialName, redirectHint = false, notice = '', onEnt
       </p>
 
       <div className="form">
+        {isOver && onOpenShow ? (
+          <button
+            id="enter"
+            type="button"
+            onClick={onOpenShow}
+            style={{ marginBottom: 8 }}
+          >
+            🎉 مشاهدة حفل إعلان الفائزين
+          </button>
+        ) : null}
         <input
           id="who"
           maxLength={24}

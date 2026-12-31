@@ -86,6 +86,7 @@ export function PublicPortal() {
   const [mods, setMods] = useState([]);
   const [modsLoaded, setModsLoaded] = useState(() => !isSupabaseConfigured);
   const [loadingMods, setLoadingMods] = useState(false);
+  const [settingsLoaded, setSettingsLoaded] = useState(() => !isSupabaseConfigured);
   const [settings, setSettings] = useState({
     voting_open: true,
     end_at: DEFAULT_END_AT,
@@ -108,6 +109,7 @@ export function PublicPortal() {
   const [showReveal, setShowReveal] = useState(false);
   const [publicWinners, setPublicWinners] = useState([]);
   const [publicShowData, setPublicShowData] = useState(null);
+  const [publicShowReady, setPublicShowReady] = useState(() => !isSupabaseConfigured);
   const [unreadNotifs, setUnreadNotifs] = useState([]);
   const [rejectedNotice, setRejectedNotice] = useState(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -116,6 +118,7 @@ export function PublicPortal() {
   const [loadingShowData, setLoadingShowData] = useState(false);
   const [showDataError, setShowDataError] = useState('');
   const [forceLocalShow, setForceLocalShow] = useState(false);
+  const userDismissedShowRef = useRef(false);
   const isLocalDev =
     import.meta.env.DEV &&
     typeof window !== 'undefined' &&
@@ -435,6 +438,7 @@ export function PublicPortal() {
       if (settingsData) {
         setSettings((prev) => (JSON.stringify(prev) === JSON.stringify(settingsData) ? prev : settingsData));
       }
+      setSettingsLoaded(true);
 
       if (!sessionCheck.ok) {
         return;
@@ -496,6 +500,7 @@ export function PublicPortal() {
       }
     } catch {
       setDbOffline(true);
+      setSettingsLoaded(true);
     } finally {
       loadInFlightRef.current = false;
       setLoadingMods(false);
@@ -522,24 +527,26 @@ export function PublicPortal() {
     window.addEventListener('focus', onFocus);
     document.addEventListener('visibilitychange', onFocus);
 
-    let settingsChannel = null;
-    let alertChannel = null;
-    if (hasValidIdentity) {
-      settingsChannel = supabase
-        .channel('public-app-settings')
-        .on(
-          'postgres_changes',
-          { event: 'UPDATE', schema: 'public', table: 'app_settings', filter: 'id=eq.1' },
-          (payload) => {
-            if (payload?.new) {
-              setSettings((prev) =>
-                JSON.stringify(prev) === JSON.stringify(payload.new) ? prev : payload.new
-              );
+    const settingsChannel = isSupabaseConfigured
+      ? supabase
+          .channel('public-app-settings')
+          .on(
+            'postgres_changes',
+            { event: 'UPDATE', schema: 'public', table: 'app_settings', filter: 'id=eq.1' },
+            (payload) => {
+              if (payload?.new) {
+                setSettings((prev) =>
+                  JSON.stringify(prev) === JSON.stringify(payload.new) ? prev : payload.new
+                );
+                setSettingsLoaded(true);
+              }
             }
-          }
-        )
-        .subscribe();
+          )
+          .subscribe()
+      : null;
 
+    let alertChannel = null;
+    if (isSupabaseConfigured && hasValidIdentity) {
       alertChannel = supabase
         .channel('l1-live-alerts')
         .on('broadcast', { event: 'new_admin_message' }, ({ payload }) => {
@@ -569,6 +576,7 @@ export function PublicPortal() {
   }, [isShowingFinale]);
 
   const handleCloseShow = useCallback(() => {
+    userDismissedShowRef.current = true;
     setShowReveal(false);
     setForceLocalShow(false);
   }, []);
@@ -618,47 +626,59 @@ export function PublicPortal() {
     return { hasShow, hasWin };
   }, []);
 
-  // Fetch winners & auto-open FinaleModal across all views the instant timer finishes or admin announces
+  // Fetch winners & auto-open FinaleModal across ALL visitors (new or returning, without needing refresh)
+  // the instant settings load with isOver=true, timer reaches 0, or admin publishes results
   useEffect(() => {
+    if (!settingsLoaded) return;
+
     const wasOver = prevIsOverRef.current;
     prevIsOverRef.current = isOver;
 
-    if (isLocalDev && wasOver === false && isOver) {
-      loadLocalShowData(false);
-      setForceLocalShow(true);
-      setShowReveal(true);
-    }
-
-    if (!hasValidIdentity || !isSupabaseConfigured) {
+    if (!isOver) {
+      userDismissedShowRef.current = false;
+      if (wasOver === true) {
+        setPublicWinners([]);
+        setPublicShowData(null);
+        setPublicShowReady(!isSupabaseConfigured);
+      }
       return;
     }
+
+    if (isLocalDev && localEndAtMs != null) {
+      loadLocalShowData(false);
+      if (!userDismissedShowRef.current) {
+        setForceLocalShow(true);
+        setShowReveal(true);
+      }
+      return;
+    }
+
+    if (!isSupabaseConfigured) return;
 
     let cancelled = false;
     let retryTimer = null;
 
+    if (!userDismissedShowRef.current) {
+      setShowReveal(true);
+    }
+
     const loadWithSkewRetry = async (attempt = 0) => {
       const res = await fetchRealShowResults();
       if (cancelled) return;
-      if (wasOver === false && attempt === 0) {
-        setShowReveal(true);
-      }
-      if (!res.hasShow && attempt < 5) {
+      if (res.hasShow || attempt >= 5) {
+        setPublicShowReady(true);
+      } else {
         retryTimer = setTimeout(() => loadWithSkewRetry(attempt + 1), 1500);
       }
     };
 
-    if (isOver) {
-      loadWithSkewRetry(0);
-    } else if (wasOver === true && !isOver) {
-      setPublicWinners([]);
-      setPublicShowData(null);
-    }
+    loadWithSkewRetry(0);
 
     return () => {
       cancelled = true;
       if (retryTimer) clearTimeout(retryTimer);
     };
-  }, [hasValidIdentity, isOver, isLocalDev, loadLocalShowData, fetchRealShowResults]);
+  }, [settingsLoaded, isOver, isLocalDev, localEndAtMs, loadLocalShowData, fetchRealShowResults]);
 
   // Update category accent CSS var
   useEffect(() => {
@@ -977,10 +997,12 @@ export function PublicPortal() {
   );
 
   const openReveal = useCallback(async () => {
+    userDismissedShowRef.current = false;
     if (isLocalDev && (isOver || forceLocalShow)) {
       if (!localShowData) await loadLocalShowData(false);
     } else if (isOver) {
-      await fetchRealShowResults();
+      const res = await fetchRealShowResults();
+      if (res.hasShow) setPublicShowReady(true);
     }
     setShowReveal(true);
   }, [isOver, isLocalDev, forceLocalShow, localShowData, loadLocalShowData, fetchRealShowResults]);
@@ -1059,15 +1081,17 @@ export function PublicPortal() {
       ) : null}
 
       {!hasValidIdentity && !isShowingFinale ? (
-        resolvingGate ? (
+        resolvingGate || !settingsLoaded ? (
           <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', color: '#ffd76a', fontFamily: 'Lalezar, Cairo, sans-serif', fontSize: 26 }}>
-            جاري التحقق من الحساب...
+            جاري التحميل...
           </div>
         ) : (
           <GateView
             initialName={voterName}
             redirectHint={Boolean(profileSlug)}
             notice={gateNotice}
+            isOver={isOver}
+            onOpenShow={openReveal}
             onEnter={handleEnter}
           />
         )
@@ -1279,28 +1303,6 @@ export function PublicPortal() {
             />
           ) : null}
 
-          {showReveal ? (
-            isOver || forceLocalShow ? (
-              <FinaleModal
-                mods={mods}
-                winners={publicWinners}
-                showData={isLocalDev ? (localShowData || publicShowData) : publicShowData}
-                onClose={handleCloseShow}
-              />
-            ) : (
-              <CountdownModal
-                endAtMs={endAtMs}
-                onFinished={() => {
-                  if (isLocalDev && !localShowData) loadLocalShowData(false);
-                  if (!isLocalDev) fetchRealShowResults();
-                  setShowReveal(true);
-                  if (isLocalDev) setForceLocalShow(true);
-                }}
-                onClose={() => setShowReveal(false)}
-              />
-            )
-          ) : null}
-
           {unreadNotifs.length ? (
             <div className="pub-notif-stack" role="region" aria-live="polite" aria-label="إشعارات الإدارة">
               {unreadNotifs.map((m) => (
@@ -1336,21 +1338,47 @@ export function PublicPortal() {
         </>
       ) : null}
 
-      {import.meta.env.DEV && isLocalDev && showReveal && !hasValidIdentity ? (
+      {showReveal ? (
         isOver || forceLocalShow ? (
-          <FinaleModal
-            mods={mods}
-            winners={publicWinners}
-            showData={localShowData}
-            onClose={handleCloseShow}
-          />
+          (isLocalDev ? Boolean(localShowData || publicShowData || showDataError) : publicShowReady) ? (
+            <FinaleModal
+              mods={mods}
+              winners={publicWinners}
+              showData={isLocalDev ? (localShowData || publicShowData) : publicShowData}
+              onClose={handleCloseShow}
+            />
+          ) : (
+            <div
+              style={{
+                position: 'fixed',
+                inset: 0,
+                zIndex: 9999,
+                display: 'grid',
+                placeItems: 'center',
+                background: 'radial-gradient(circle at 50% 40%, #2b1305, #05030a 75%)',
+                color: '#ffd76a',
+                fontFamily: 'Lalezar, Cairo, sans-serif',
+                fontSize: 'clamp(24px, 5vw, 38px)',
+                textAlign: 'center',
+                padding: 24,
+              }}
+            >
+              🎉 جاري تجهيز حفل إعلان الفائزين...
+            </div>
+          )
         ) : (
           <CountdownModal
             endAtMs={endAtMs}
             onFinished={() => {
-              if (!localShowData) loadLocalShowData(false);
+              userDismissedShowRef.current = false;
+              if (isLocalDev && !localShowData) loadLocalShowData(false);
+              if (!isLocalDev) {
+                fetchRealShowResults().then((r) => {
+                  if (r.hasShow) setPublicShowReady(true);
+                });
+              }
               setShowReveal(true);
-              setForceLocalShow(true);
+              if (isLocalDev) setForceLocalShow(true);
             }}
             onClose={() => setShowReveal(false)}
           />
@@ -1367,6 +1395,7 @@ export function PublicPortal() {
           showDataError={showDataError}
           onRefreshShowData={() => loadLocalShowData(true)}
           onSetLocalEndAt={(val) => {
+            userDismissedShowRef.current = false;
             setLocalEndAtMs(val);
             if (val != null && val <= Date.now()) {
               if (!localShowData) loadLocalShowData(false);
@@ -1382,6 +1411,7 @@ export function PublicPortal() {
             setShowReveal(true);
           }}
           onOpenShowNow={async () => {
+            userDismissedShowRef.current = false;
             if (!localShowData) await loadLocalShowData(false);
             setForceLocalShow(true);
             setShowReveal(true);
