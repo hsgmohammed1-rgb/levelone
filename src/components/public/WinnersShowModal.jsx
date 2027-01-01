@@ -576,8 +576,6 @@ export const WinnersShowModal = React.memo(function WinnersShowModal({
   const [wipeKey, setWipeKey] = useState(0);
   const [streamers, setStreamers] = useState(INITIAL_STREAMERS);
   const [perfTier, setPerfTier] = useState(detectInitialPerfTier);
-  const [audioStatus, setAudioStatus] = useState('loading'); // 'loading' | 'playing' | 'blocked' | 'muted'
-  const audioRef = useRef(null);
   const perfTierRef = useRef(perfTier);
   perfTierRef.current = perfTier;
   const needsOwnDefs = useMemo(
@@ -1732,62 +1730,6 @@ export const WinnersShowModal = React.memo(function WinnersShowModal({
     };
   }, [fit, goTo, slideIdx]);
 
-  // Play ceremony music (/7654678.mp3) automatically when the show starts
-  useEffect(() => {
-    const audio = new Audio('/7654678.mp3');
-    audio.loop = true;
-    audio.volume = 0.85;
-    audio.preload = 'auto';
-    audioRef.current = audio;
-
-    let unlocked = false;
-    const tryPlay = () => {
-      if (!audioRef.current) return;
-      const p = audioRef.current.play();
-      if (p && typeof p.then === 'function') {
-        p.then(() => {
-          unlocked = true;
-          setAudioStatus('playing');
-        }).catch(() => {
-          setAudioStatus((prev) => (prev === 'muted' ? 'muted' : 'blocked'));
-        });
-      }
-    };
-
-    tryPlay();
-
-    const unlockOnGesture = () => {
-      if (unlocked || !audioRef.current || audioRef.current.muted) return;
-      tryPlay();
-    };
-
-    window.addEventListener('pointerdown', unlockOnGesture, { passive: true });
-    window.addEventListener('keydown', unlockOnGesture);
-
-    return () => {
-      window.removeEventListener('pointerdown', unlockOnGesture);
-      window.removeEventListener('keydown', unlockOnGesture);
-      audio.pause();
-      audio.src = '';
-      audioRef.current = null;
-    };
-  }, []);
-
-  const toggleAudio = useCallback((e) => {
-    e?.stopPropagation?.();
-    const audio = audioRef.current;
-    if (!audio) return;
-    if (audio.paused || audio.muted) {
-      audio.muted = false;
-      audio
-        .play()
-        .then(() => setAudioStatus('playing'))
-        .catch(() => setAudioStatus('blocked'));
-    } else {
-      audio.muted = true;
-      setAudioStatus('muted');
-    }
-  }, []);
   const toggleFullscreen = () => {
     if (document.fullscreenElement) {
       document.exitFullscreen?.();
@@ -1844,21 +1786,6 @@ export const WinnersShowModal = React.memo(function WinnersShowModal({
         {current.bg || null}
         <div className="in">{current.render()}</div>
       </section>
-
-      <button
-        type="button"
-        className={`l1-show-snd${audioStatus === 'blocked' ? ' need' : ''}`}
-        onClick={toggleAudio}
-        onDoubleClick={(e) => e.stopPropagation()}
-        title={audioStatus === 'muted' ? 'تشغيل الصوت' : 'كتم الصوت'}
-        aria-label={audioStatus === 'muted' ? 'تشغيل الصوت' : 'كتم الصوت'}
-      >
-        {audioStatus === 'blocked'
-          ? '🔊 اضغط لتشغيل أغنية الحفل'
-          : audioStatus === 'muted'
-            ? '🔇'
-            : '🔊'}
-      </button>
     </div>
   );
 });

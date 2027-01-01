@@ -2224,46 +2224,6 @@
   }
 }
 
-.l1-show-snd {
-  position: fixed;
-  top: calc(12px + env(safe-area-inset-top, 0px));
-  left: 12px;
-  z-index: 25;
-  height: 36px;
-  min-width: 36px;
-  padding: 0 10px;
-  border-radius: 999px;
-  border: 1.5px solid #ffd76a88;
-  background: rgba(20, 10, 4, 0.72);
-  color: #ffe9a8;
-  font: 800 13px / 1 Cairo, sans-serif;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  cursor: pointer;
-  transition: transform 0.2s, border-color 0.2s;
-}
-
-.l1-show-snd:hover {
-  transform: scale(1.06);
-  border-color: #ffd76a;
-}
-
-.l1-show-snd.need {
-  border-color: #ffd23f;
-  background: linear-gradient(135deg, #3a1904, #1b0a02);
-  color: #ffd23f;
-  box-shadow: 0 0 22px #ffb02e88;
-  animation: l1-pulse-snd 1.3s ease-in-out infinite;
-}
-
-@keyframes l1-pulse-snd {
-  50% {
-    transform: scale(1.06);
-  }
-}
-
 /* Auto-adapted tiers when device lags (keeps identical visual design while removing heavy GPU costs) */
 .l1-show-root.l1-perf-balanced .l1-show-bg u {
   filter: none;
